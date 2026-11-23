@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dev-dist/
+*.log
+.env
+.env.*
+!.env.example
+coverage/
+apps/api/bin/
+.DS_Store

@@ -1,0 +1,11 @@
+{
+  "name": "ledjah",
+  "private": true,
+  "packageManager": "pnpm@10.18.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @ledjah/web dev",
+    "build:web": "pnpm --filter @ledjah/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
