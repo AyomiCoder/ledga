@@ -15,6 +15,8 @@ __APP_HOST__ {
 		root * /var/www/ledjah-web
 		@nocache path /sw.js /registerSW.js /index.html /manifest.webmanifest /
 		header @nocache Cache-Control "no-cache"
+		@manifest path /manifest.webmanifest
+		header @manifest Content-Type "application/manifest+json"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		try_files {path} /index.html
