@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { expectedFloats, formatNaira, liveEntries, posOf, type Entry, type Kobo } from '@ledjah/ledger';
 import { Link, useLocation } from 'wouter';
 import { startDay, suggestedOpening } from '../book';
-import { calendarDaysBetween, dateLabel, entryLabel, timeLabel } from '../copy';
+import { calendarDaysBetween, dateLabel, entryLabel, shownInBook, timeLabel } from '../copy';
 import { t } from '../i18n';
 import { useBilling, useBook, useBusiness, useLatestDay, useOpenPending, type Book } from '../hooks';
 import { isStale } from './ClosePrompt';
@@ -29,7 +29,7 @@ export function Today({ day }: { day: StoredDay }) {
   if (!book) return <main className="screen" />;
   const { summary } = book;
   const openIds = new Set(book.pending.map((e) => e.id));
-  const shown = liveEntries(book.entries).filter((e) => e.dayId === day.id).reverse();
+  const shown = liveEntries(book.entries).filter((e) => e.dayId === day.id && shownInBook(e)).reverse();
   const limited = billing?.limited ?? false;
   const pos = namedDayPos(day, business);
   const floats = expectedFloats(day, book.entries);
@@ -84,6 +84,7 @@ export function Today({ day }: { day: StoredDay }) {
               ))}
             </div>
           )}
+          <Link href="/balances" className="update-bal">{t('Update cash or POS balance')}</Link>
         </div>
         <Link href="/close" className="btn-close-day close-cta desk-only"><Icon name="lock" size={16} stroke={2} />{t('Close day')}</Link>
       </div>

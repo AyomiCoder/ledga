@@ -34,7 +34,13 @@ export type AdjustmentReason =
    * Cash already paid out for a pending withdrawal (linkId = the pending entry).
    * When it settles, an equal and opposite 'pending_cash' adjustment is added so cash is not taken twice.
    */
-  | 'pending_cash';
+  | 'pending_cash'
+  /**
+   * The agent typed the real cash at hand or POS balance because it changed outside a transaction
+   * (funded the POS, took cash to the bank). Not a business cost. Hidden from the agent's lists;
+   * the server keeps an audit log of these.
+   */
+  | 'balance_update';
 
 export interface Entry {
   id: string;
@@ -62,6 +68,8 @@ export interface Entry {
   customerPhone?: string | null;
   reference?: string | null;
   note?: string | null;
+  /** Balance updates only: what the book showed before the agent typed the real amount. */
+  balanceBefore?: Kobo | null;
   /** Which POS the money moved on. Null/unknown means the page's first POS. */
   posId?: string | null;
   /** ISO timestamp from the phone. */

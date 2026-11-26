@@ -25,6 +25,7 @@ export const REASON_LABEL: Record<AdjustmentReason, string> = {
   unknown: 'Missing money',
   extra: 'Extra money',
   pending_cash: 'Paid out for pending',
+  balance_update: 'Balance updated',
 };
 
 export const PROVIDER_LABEL: Record<Provider, string> = {
@@ -119,3 +120,6 @@ export function dateTimeLabel(iso: string): string {
   const d = new Date(iso);
   return `${d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}, ${timeLabel(iso)}`;
 }
+
+/** Entries the agent sees in lists and the day book. Balance updates count but stay out of sight. */
+export const shownInBook = (e: Entry) => e.adjustmentReason !== 'balance_update';

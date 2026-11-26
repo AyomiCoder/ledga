@@ -3,7 +3,7 @@ import { expectedFloats, formatNaira, liveEntries, openPending, posOf, summarize
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Link, useLocation, useSearch } from 'wouter';
 import { bookFor } from '../book';
-import { dateLabel } from '../copy';
+import { dateLabel, shownInBook } from '../copy';
 import { db, type StoredDay } from '../db';
 import { renderDayBook, shareDayBook } from '../daybook';
 import { useBusiness } from '../hooks';
@@ -71,7 +71,7 @@ export function DayBook({ id }: { id: string }) {
   const pos = namedDayPos(day, business);
   const floats = expectedFloats(day, entries);
   const pendingCount = openPending(entries).filter((e) => e.dayId === day.id).length;
-  const live = liveEntries(entries).filter((e) => e.dayId === day.id).reverse();
+  const live = liveEntries(entries).filter((e) => e.dayId === day.id && shownInBook(e)).reverse();
   const posLabel = pos.length > 1 ? (e: Entry) => pos.find((p) => p.id === posOf(day, e))?.label : undefined;
 
   const rows: Array<[string, string, string?]> = [

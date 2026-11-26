@@ -227,6 +227,21 @@ func pushEntry(ctx context.Context, tx pgx.Tx, sc Scope, e *Entry, dayDates map[
 		e.ID, sc.OutletID, e.DayID, sc.UserID, e.Type, e.AmountKobo, e.ChargeKobo, e.FeeKobo,
 		e.ChargeMethod, e.ChargeCustom, e.Status, e.LinkKind, e.LinkID, e.AdjustmentReason,
 		e.CashDeltaKobo, e.FloatDeltaKobo, e.CustomerPhone, e.Reference, e.Note, e.CreatedAt, now, e.PosID, e.PaidWith)
+	if err != nil || !isBalanceUpdate(e) {
+		return nil, err
+	}
+	account := "cash"
+	if e.FloatDeltaKobo != nil {
+		account = "pos"
+		if e.PosID != nil {
+			account = *e.PosID
+		}
+	}
+	before := *e.BalanceBeforeKobo
+	_, err = tx.Exec(ctx, `
+		INSERT INTO audit_log (business_id, outlet_id, user_id, action, day_id, entry_id, account, before_kobo, after_kobo, created_at, received_at)
+		VALUES ($1, $2, $3, 'balance_update', $4, $5, $6, $7, $8, $9, $10)`,
+		sc.BusinessID, sc.OutletID, sc.UserID, e.DayID, e.ID, account, before, before+deref(e.CashDeltaKobo)+deref(e.FloatDeltaKobo), e.CreatedAt, now)
 	return nil, err
 }
 

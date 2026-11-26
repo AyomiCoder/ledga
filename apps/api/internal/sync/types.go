@@ -44,26 +44,28 @@ const MaxPos = 10
 
 // Entry is one append-only ledger line.
 type Entry struct {
-	ID               string    `json:"id"`
-	DayID            string    `json:"day_id"`
-	Type             string    `json:"type"`
-	AmountKobo       int64     `json:"amount_kobo"`
-	ChargeKobo       int64     `json:"charge_kobo"`
-	FeeKobo          int64     `json:"fee_kobo"`
-	ChargeMethod     *string   `json:"charge_method"`
-	PaidWith         *string   `json:"paid_with"` // transfers: how the customer gave the money (cash | swipe)
-	ChargeCustom     bool      `json:"charge_custom"`
-	Status           string    `json:"status"`
-	LinkKind         *string   `json:"link_kind"`
-	LinkID           *string   `json:"link_id"`
-	AdjustmentReason *string   `json:"adjustment_reason"`
-	CashDeltaKobo    *int64    `json:"cash_delta_kobo"`
-	FloatDeltaKobo   *int64    `json:"float_delta_kobo"`
-	CustomerPhone    *string   `json:"customer_phone"`
-	Reference        *string   `json:"reference"`
-	Note             *string   `json:"note"`
-	PosID            *string   `json:"pos_id"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID               string  `json:"id"`
+	DayID            string  `json:"day_id"`
+	Type             string  `json:"type"`
+	AmountKobo       int64   `json:"amount_kobo"`
+	ChargeKobo       int64   `json:"charge_kobo"`
+	FeeKobo          int64   `json:"fee_kobo"`
+	ChargeMethod     *string `json:"charge_method"`
+	PaidWith         *string `json:"paid_with"` // transfers: how the customer gave the money (cash | swipe)
+	ChargeCustom     bool    `json:"charge_custom"`
+	Status           string  `json:"status"`
+	LinkKind         *string `json:"link_kind"`
+	LinkID           *string `json:"link_id"`
+	AdjustmentReason *string `json:"adjustment_reason"`
+	CashDeltaKobo    *int64  `json:"cash_delta_kobo"`
+	FloatDeltaKobo   *int64  `json:"float_delta_kobo"`
+	CustomerPhone    *string `json:"customer_phone"`
+	Reference        *string `json:"reference"`
+	Note             *string `json:"note"`
+	PosID            *string `json:"pos_id"`
+	// Balance updates only: what the app showed before the agent typed the real amount. Goes to the audit log.
+	BalanceBeforeKobo *int64    `json:"balance_before_kobo,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
 	// Pull-only fields.
 	OutletID   string     `json:"outlet_id,omitempty"`
 	UserID     string     `json:"user_id,omitempty"`
@@ -122,6 +124,7 @@ var (
 	AdjustmentReasons = map[string]bool{
 		"pos_fees": true, "expense": true, "personal": true,
 		"unknown": true, "extra": true, "pending_cash": true,
+		"balance_update": true, // the agent corrected cash at hand or a POS balance by hand
 	}
 	// TransactionTypes use up a day of service; adjustment and reversal don't.
 	TransactionTypes = map[string]bool{
@@ -258,7 +261,11 @@ func ValidateEntry(e *Entry) *Rejection {
 	case e.Type != "adjustment" && e.AdjustmentReason != nil:
 		return reject(id, CodeInvalidEntry, "adjustment_reason is only for adjustments")
 	case e.AdjustmentReason != nil && !AdjustmentReasons[*e.AdjustmentReason]:
-		return reject(id, CodeInvalidEntry, "adjustment_reason must be one of pos_fees, expense, personal, unknown, extra, pending_cash")
+		return reject(id, CodeInvalidEntry, "adjustment_reason must be one of pos_fees, expense, personal, unknown, extra, pending_cash, balance_update")
+	case isBalanceUpdate(e) && (e.BalanceBeforeKobo == nil || (e.CashDeltaKobo == nil) == (e.FloatDeltaKobo == nil)):
+		return reject(id, CodeInvalidEntry, "a balance update needs balance_before_kobo and exactly one of cash_delta_kobo or float_delta_kobo")
+	case isBalanceUpdate(e) && *e.BalanceBeforeKobo+deref(e.CashDeltaKobo)+deref(e.FloatDeltaKobo) < 0:
+		return reject(id, CodeInvalidEntry, "a balance can't be set below zero")
 	case e.CreatedAt.IsZero():
 		return reject(id, CodeInvalidEntry, "created_at is required")
 	case tooLong(e.Note, 1000), tooLong(e.Reference, 120), tooLong(e.CustomerPhone, 32):
@@ -297,4 +304,15 @@ func ValidateRateCard(rc *RateCard) *Rejection {
 		}
 	}
 	return nil
+}
+
+func isBalanceUpdate(e *Entry) bool {
+	return e.AdjustmentReason != nil && *e.AdjustmentReason == "balance_update"
+}
+
+func deref(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

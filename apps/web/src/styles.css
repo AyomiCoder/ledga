@@ -501,3 +501,6 @@ a { color: var(--green); }
 .stale-banner > span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; }
 .stale-banner b { font-size: 14px; color: var(--ink); }
 .btn-amber { background: var(--amber); color: #fff; }
+
+/* "Update cash or POS balance" under the Today numbers */
+.update-bal { align-self: flex-start; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--green); text-decoration: none; }

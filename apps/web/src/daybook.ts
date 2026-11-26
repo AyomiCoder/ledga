@@ -1,5 +1,5 @@
 import { formatNaira, liveEntries, posOf, summarizeDay, type Entry, type Kobo } from '@ledjah/ledger';
-import { dateLabel, entryLabel, timeLabel } from './copy';
+import { dateLabel, entryLabel, shownInBook, timeLabel } from './copy';
 import type { Business, StoredDay } from './db';
 import { locale, t } from './i18n';
 import { namedDayPos } from './pos';
@@ -43,7 +43,7 @@ export async function renderDayBook(input: {
   const s = summarizeDay(day, input.entries);
   const pos = namedDayPos(day, business);
   const many = pos.length > 1;
-  const live = liveEntries(input.entries).filter((e) => e.dayId === day.id);
+  const live = liveEntries(input.entries).filter((e) => e.dayId === day.id && shownInBook(e));
   const posLabel = (e: Entry) => pos.find((p) => p.id === posOf(day, e))?.label ?? '';
 
   const rows: Row[] = [

@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { useBusiness, useLatestDay } from './hooks';
 import { hideSplash } from './splash';
 import { useLanguage } from './i18n';
+import { BalanceEdit, Balances } from './screens/Balances';
 import { CloseDay } from './screens/CloseDay';
 import { EntryAmount, EntryTypePicker, type Kind } from './screens/NewEntry';
 import { BuyDays, PaySuccess, PayTransfer, TrialEnded } from './screens/Billing';
@@ -68,6 +69,8 @@ export function App() {
             {(params) => (KINDS.has(params.kind as Kind) && open ? <EntryAmount kind={params.kind as Kind} day={open} /> : <Redirect to="/new" />)}
           </Route>
           <Route path="/close">{open && <CloseDay day={open} />}</Route>
+          <Route path="/balances">{open && <Balances day={open} />}</Route>
+          <Route path="/balances/:account">{(p) => open && <BalanceEdit day={open} account={decodeURIComponent(p.account)} />}</Route>
           <Route>{open && <Today day={open} />}</Route>
         </Switch>
       </Router>

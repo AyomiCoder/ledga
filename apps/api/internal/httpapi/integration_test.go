@@ -892,3 +892,46 @@ func TestIntegrationRegisterWithoutSMS(t *testing.T) {
 		t.Fatalf("register with SMS on: %d %s", r.Status, r.raw)
 	}
 }
+
+func TestIntegrationBalanceUpdateAudit(t *testing.T) {
+	e := newEnv(t)
+	token, _ := e.signup()
+	dayID, upID := newID(), newID()
+	day := dayJSON(dayID, "2026-04-03")
+	up := entryJSON(upID, dayID, "adjustment")
+	up["amount_kobo"], up["charge_kobo"] = 1500000, 0
+	up["adjustment_reason"] = "balance_update"
+	up["cash_delta_kobo"], up["float_delta_kobo"] = nil, 1500000
+	up["pos_id"] = "main"
+	up["balance_before_kobo"] = 1000000
+	if p := e.push(token, []map[string]any{day}, []map[string]any{up}); len(p.Rejected) != 0 {
+		t.Fatalf("rejected: %+v", p.Rejected)
+	}
+	var account string
+	var before, after int64
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT account, before_kobo, after_kobo FROM audit_log WHERE entry_id = $1 AND action = 'balance_update'`, upID).
+		Scan(&account, &before, &after); err != nil {
+		t.Fatalf("audit row: %v", err)
+	}
+	if account != "main" || before != 1000000 || after != 2500000 {
+		t.Fatalf("audit = %s %d→%d", account, before, after)
+	}
+	// Resending doesn't log twice.
+	e.push(token, nil, []map[string]any{up})
+	var n int
+	_ = testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE entry_id = $1`, upID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("audit rows after resend = %d", n)
+	}
+
+	// Below zero, or missing what it was before, is refused.
+	neg := entryJSON(newID(), dayID, "adjustment")
+	neg["adjustment_reason"], neg["cash_delta_kobo"], neg["balance_before_kobo"] = "balance_update", -500, 100
+	noBefore := entryJSON(newID(), dayID, "adjustment")
+	noBefore["adjustment_reason"], noBefore["cash_delta_kobo"] = "balance_update", 500
+	p := e.push(token, nil, []map[string]any{neg, noBefore})
+	if c := rejectionCodes(p); c[neg["id"].(string)] != "invalid_entry" || c[noBefore["id"].(string)] != "invalid_entry" {
+		t.Fatalf("want both refused, got %+v", p.Rejected)
+	}
+}

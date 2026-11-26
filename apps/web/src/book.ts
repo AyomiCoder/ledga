@@ -2,8 +2,10 @@ import {
   carryOver,
   dayPos,
   defaultRateCards,
+  expectedFloats,
   nextPageNo,
   settlementFor,
+  summarizeDay,
   type AdjustmentReason,
   type Entry,
   type Kobo,
@@ -198,6 +200,35 @@ export async function accountForGap(input: {
     linkId: input.linkId ?? null,
     posId: input.side === 'float' ? input.posId ?? null : null,
   });
+}
+
+/**
+ * The agent's cash at hand or a POS balance changed outside a transaction (funded the POS, took cash to the
+ * bank): record what they have now. Saved as a hidden adjustment; the server keeps it in an audit log.
+ */
+export async function updateBalance(dayId: string, account: { side: 'cash' } | { side: 'float'; posId: string }, now: Kobo): Promise<boolean> {
+  const day = await db.days.get(dayId);
+  if (!day) return false;
+  const entries = await bookFor(dayId);
+  const before = account.side === 'cash' ? summarizeDay(day, entries).expectedCash : expectedFloats(day, entries)[account.posId] ?? 0;
+  const delta = now - before;
+  if (delta === 0) return false;
+  await addEntry({
+    dayId,
+    type: 'adjustment',
+    amount: Math.abs(delta),
+    charge: 0,
+    fee: 0,
+    chargeMethod: null,
+    chargeCustom: false,
+    status: 'done',
+    adjustmentReason: 'balance_update',
+    cashDelta: account.side === 'cash' ? delta : null,
+    floatDelta: account.side === 'float' ? delta : null,
+    posId: account.side === 'float' ? account.posId : null,
+    balanceBefore: before,
+  });
+  return true;
 }
 
 /** Signs the page. Edits after this are new entries on a later page. */

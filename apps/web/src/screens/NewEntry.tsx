@@ -219,7 +219,8 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
       )}
 
       {tooMuch && posBalance !== null && (
-        <p className="error" role="alert">{t("{pos} only has {amount}. Your POS can't go below ₦0.", { pos: posLabel, amount: formatNaira(posBalance) })}</p>
+        <p className="error" role="alert">{t("{pos} only has {amount}. Your POS can't go below ₦0.", { pos: posLabel, amount: formatNaira(posBalance) })}
+          {' '}<Link href={`/balances/${encodeURIComponent(posId ?? '')}`} className="accent">{t('Update {pos} balance', { pos: posLabel })}</Link></p>
       )}
       <div className="grow" style={{ minHeight: 16 }} />
       <NumberPad onPress={amount.press} />
@@ -278,6 +279,9 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
             );
           })}
         </div>
+        {(charge ? PAY_CHOICES : PAY_CHOICES_NO_CHARGE).some((c) => overdraws(c.pay.chargeMethod, c.pay.paidWith)) && (
+          <Link href={`/balances/${encodeURIComponent(posId ?? '')}`} className="btn btn-secondary">{t('Funded {pos}? Update its balance', { pos: posLabel })}</Link>
+        )}
       </Drawer>
     </main>
   );
