@@ -3,7 +3,7 @@ import { formatNaira, naira, type RateCard, type RateCardKind } from '@ledjah/le
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Link, useLocation } from 'wouter';
 import { addPos, removePos, saveRateCards } from '../book';
-import { ApiError, logout, renameBusiness, setPassword } from '../api';
+import { ApiError, SMS_ENABLED, logout, renameBusiness, setPassword } from '../api';
 import { syncNow, unsyncedCount } from '../sync';
 import { ageLabel, LANGUAGES, phoneLabel, PROVIDER_LABEL, providerLabel } from '../copy';
 import { db, getKV, setKV, type Language, type Provider } from '../db';
@@ -130,7 +130,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState('');
   return (
     <>
-      <p className="small" style={{ margin: 0 }}>{t('Sign in with it next time, even without an SMS. At least 6 characters.')}</p>
+      <p className="small" style={{ margin: 0 }}>{SMS_ENABLED ? t('Sign in with it next time, even without an SMS. At least 6 characters.') : t('Use at least 6 characters.')}</p>
       <div className="field">
         <label htmlFor="pw">{t('New password')}</label>
         <div className="field-box">

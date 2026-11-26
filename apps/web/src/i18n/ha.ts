@@ -368,4 +368,11 @@ export const ha: Dict = {
   'Close page {n}': 'Rufe shafi {n}',
   'Later': 'Daga baya',
   'Close page {n} before you start a new day.': 'Rufe shafi {n} kafin ka fara sabuwar rana.',
+  'You sign in with your phone number and a password.': 'Za ka shiga da lambar wayarka da kalmar sirri.',
+  "You'll sign in with it and your phone number. At least 6 characters.": 'Za ka shiga da ita tare da lambar wayarka. Aƙalla haruffa 6.',
+  'Creating…': 'Ana ƙirƙira…',
+  'Create account': 'Ƙirƙiri asusu',
+  'Sign in instead': 'Shiga maimakon haka',
+  'Too many wrong passwords. Wait 15 minutes and try again.': 'Kalmomin sirri marasa daidai sun yi yawa. Jira minti 15 sannan ka sake gwadawa.',
+  'This number already has an account. Sign in instead.': 'Wannan lambar tana da asusu tuni. Shiga maimakon haka.',
 };

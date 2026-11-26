@@ -108,7 +108,9 @@ type env struct {
 	sms *captureSMS
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvOTP(t, true) }
+
+func newEnvOTP(t *testing.T, otp bool) *env {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("TEST_DATABASE_URL not set; skipping integration test")
@@ -121,6 +123,7 @@ func newEnv(t *testing.T) *env {
 		Payments:   billing.FakeProvider{WebhookSecret: webhookSecret},
 		Log:        log,
 		CORSOrigin: "http://localhost:5180",
+		OTPEnabled: otp,
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -855,5 +858,37 @@ func TestIntegrationPasswordAndRename(t *testing.T) {
 	}
 	if r := e.do("POST", "/v1/auth/login", "", map[string]string{"phone": phone, "password": "market123"}); r.Status != 429 {
 		t.Fatalf("after 5 failures want 429, got %d", r.Status)
+	}
+}
+
+func TestIntegrationRegisterWithoutSMS(t *testing.T) {
+	e := newEnvOTP(t, false)
+	phone := "+2348031110001"
+
+	if r := e.do("POST", "/v1/auth/otp", "", map[string]string{"phone": phone}); r.Status != 403 || r.errCode() != "otp_disabled" {
+		t.Fatalf("otp with SMS off: %d %s", r.Status, r.raw)
+	}
+	if r := e.do("POST", "/v1/auth/register", "", map[string]string{"phone": phone, "password": "123"}); r.errCode() != "weak_password" {
+		t.Fatalf("short password: %d %s", r.Status, r.raw)
+	}
+	r := e.do("POST", "/v1/auth/register", "", map[string]string{"phone": "0803 111 0001", "password": "secret1"})
+	if r.Status != 200 {
+		t.Fatalf("register: %d %s", r.Status, r.raw)
+	}
+	tok, _ := r.Body["token"].(string)
+	if me := e.do("GET", "/v1/me", tok, nil); me.Status != 200 || me.Body["has_password"] != true {
+		t.Fatalf("me after register: %d %s", me.Status, me.raw)
+	}
+	// The same number can't be registered again, even with another password.
+	if r := e.do("POST", "/v1/auth/register", "", map[string]string{"phone": phone, "password": "other-pass"}); r.Status != 409 || r.errCode() != "phone_taken" {
+		t.Fatalf("second register: %d %s", r.Status, r.raw)
+	}
+	if r := e.do("POST", "/v1/auth/login", "", map[string]string{"phone": phone, "password": "secret1"}); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.raw)
+	}
+
+	// With SMS on, sign-up goes through a code instead.
+	if r := newEnvOTP(t, true).do("POST", "/v1/auth/register", "", map[string]string{"phone": "+2348031110002", "password": "secret1"}); r.errCode() != "use_otp" {
+		t.Fatalf("register with SMS on: %d %s", r.Status, r.raw)
 	}
 }

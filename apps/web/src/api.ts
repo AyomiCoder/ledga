@@ -6,6 +6,9 @@ import type { Language, Provider } from './db';
  */
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 
+/** Sign-in by SMS code. Off until an SMS provider is set up: then sign-up and sign-in use phone + password. */
+export const SMS_ENABLED = import.meta.env.VITE_OTP_ENABLED === 'true';
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -79,6 +82,10 @@ export const getBilling = (token: string) => api<ApiBilling>('/v1/billing', { to
 /** Sign in with phone + password instead of an SMS code. Same answer as verifyCode. */
 export const loginWithPassword = (phone: string, password: string) =>
   api<{ token: string; user: ApiUser; business: ApiBusiness | null }>('/v1/auth/login', { body: { phone, password } });
+
+/** New account with phone + password (only while SMS codes are off). */
+export const register = (phone: string, password: string) =>
+  api<{ token: string; user: ApiUser; business: ApiBusiness | null }>('/v1/auth/register', { body: { phone, password } });
 
 export const setPassword = (token: string, password: string) =>
   api<{ ok: boolean }>('/v1/auth/password', { token, body: { password } });

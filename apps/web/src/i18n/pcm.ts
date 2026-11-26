@@ -368,4 +368,11 @@ export const pcm: Dict = {
   'Close page {n}': 'Close page {n}',
   'Later': 'Later',
   'Close page {n} before you start a new day.': 'Close page {n} before you start new day.',
+  'You sign in with your phone number and a password.': 'You go use your phone number and password take enter.',
+  "You'll sign in with it and your phone number. At least 6 characters.": 'You go use am with your phone number take enter. At least 6 letters or numbers.',
+  'Creating…': 'We dey create am…',
+  'Create account': 'Create account',
+  'Sign in instead': 'Enter your account instead',
+  'Too many wrong passwords. Wait 15 minutes and try again.': 'You don try wrong password too many times. Wait 15 minutes, then try again.',
+  'This number already has an account. Sign in instead.': 'This number don get account before. Enter am instead.',
 };

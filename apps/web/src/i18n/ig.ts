@@ -368,4 +368,11 @@ export const ig: Dict = {
   'Close page {n}': 'Mechie ibe {n}',
   'Later': 'Emechaa',
   'Close page {n} before you start a new day.': 'Mechie ibe {n} tupu ị malite ụbọchị ọhụrụ.',
+  'You sign in with your phone number and a password.': 'Ị ga-eji nọmba ekwentị gị na okwuntughe banye.',
+  "You'll sign in with it and your phone number. At least 6 characters.": 'Ị ga-eji ya na nọmba ekwentị gị banye. Opekata mpe mkpụrụedemede 6.',
+  'Creating…': 'A na-emepụta ya…',
+  'Create account': 'Mepụta akaụntụ',
+  'Sign in instead': 'Banye kama',
+  'Too many wrong passwords. Wait 15 minutes and try again.': 'Okwuntughe ezighi ezi adịla ọtụtụ. Chere nkeji 15 wee nwaa ọzọ.',
+  'This number already has an account. Sign in instead.': 'Nọmba a enweelarị akaụntụ. Banye kama.',
 };

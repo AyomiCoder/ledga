@@ -135,3 +135,39 @@ func (s *Service) LoginWithPassword(ctx context.Context, phone, password string)
 	_, _ = s.DB.Exec(ctx, `DELETE FROM login_failures WHERE phone = $1`, phone)
 	return token, user, nil
 }
+
+// ErrPhoneTaken is returned by Register when the phone already has an account.
+var ErrPhoneTaken = errors.New("this phone number already has an account")
+
+// Register creates an account with phone + password and signs it in. Used while there is no SMS provider,
+// so the phone number is not confirmed. An existing account is never taken over: that phone gets ErrPhoneTaken.
+func (s *Service) Register(ctx context.Context, phone, password string) (string, User, error) {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return "", User{}, err
+	}
+	now := s.now()
+	var user User
+	err = s.DB.QueryRow(ctx, `
+		INSERT INTO users (phone, role, password_hash) VALUES ($1, 'owner', $2)
+		ON CONFLICT (phone) DO NOTHING
+		RETURNING id, phone, role, business_id, outlet_id`, phone, hash).
+		Scan(&user.ID, &user.Phone, &user.Role, &user.BusinessID, &user.OutletID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", User{}, ErrPhoneTaken
+	}
+	if err != nil {
+		return "", User{}, err
+	}
+	token, tokenHash, err := NewSessionToken()
+	if err != nil {
+		return "", User{}, err
+	}
+	_, err = s.DB.Exec(ctx, `
+		INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+		VALUES ($1, $2, $3, $3, $4)`, tokenHash, user.ID, now, now.Add(SessionTTL))
+	if err != nil {
+		return "", User{}, err
+	}
+	return token, user, nil
+}

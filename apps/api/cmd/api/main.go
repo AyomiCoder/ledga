@@ -57,7 +57,9 @@ func run() error {
 
 	var sender sms.Sender = sms.LogSender{Log: log}
 	if !cfg.IsDev() {
-		log.Warn("no SMS provider configured: OTP requests will fail")
+		if cfg.OTPEnabled {
+			log.Warn("no SMS provider configured: OTP requests will fail")
+		}
 		sender = sms.Unconfigured{}
 	}
 
@@ -70,6 +72,7 @@ func run() error {
 		Payments:   billing.FakeProvider{WebhookSecret: cfg.PaymentWebhookSecret},
 		Log:        log,
 		CORSOrigin: cfg.CORSOrigin,
+		OTPEnabled: cfg.OTPEnabled,
 	}
 
 	httpSrv := &http.Server{

@@ -368,4 +368,11 @@ export const yo: Dict = {
   'Close page {n}': 'Parí ojú-ìwé {n}',
   'Later': 'Nígbà míì',
   'Close page {n} before you start a new day.': 'Parí ojú-ìwé {n} kí o tó bẹ̀rẹ̀ ọjọ́ tuntun.',
+  'You sign in with your phone number and a password.': 'Nọ́ńbà fóònù rẹ àti ọ̀rọ̀ aṣínà ni o máa fi wọlé.',
+  "You'll sign in with it and your phone number. At least 6 characters.": 'Ìwọ yóò fi í àti nọ́ńbà fóònù rẹ wọlé. Ó kéré tán, ohun kíkọ mẹ́fà.',
+  'Creating…': 'À ń ṣẹ̀dá rẹ̀…',
+  'Create account': 'Ṣẹ̀dá àkáǹtì',
+  'Sign in instead': 'Wọlé dípò bẹ́ẹ̀',
+  'Too many wrong passwords. Wait 15 minutes and try again.': 'Ọ̀rọ̀ aṣínà tí kò tọ́ ti pọ̀ jù. Dúró ìṣẹ́jú 15 kí o tún gbìyànjú.',
+  'This number already has an account. Sign in instead.': 'Nọ́ńbà yìí ti ní àkáǹtì tẹ́lẹ̀. Wọlé dípò bẹ́ẹ̀.',
 };

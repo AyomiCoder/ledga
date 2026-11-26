@@ -17,6 +17,7 @@ func noDBServer() http.Handler {
 		Payments:   billing.FakeProvider{WebhookSecret: "k"},
 		Log:        slog.New(slog.DiscardHandler),
 		CORSOrigin: "http://localhost:5180",
+		OTPEnabled: true,
 	}
 	return s.Handler()
 }

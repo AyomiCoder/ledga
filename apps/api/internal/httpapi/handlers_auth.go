@@ -12,6 +12,10 @@ import (
 )
 
 func (s *Server) handleRequestOTP(w http.ResponseWriter, r *http.Request) {
+	if !s.OTPEnabled {
+		writeError(w, http.StatusForbidden, "otp_disabled", "SMS codes are off; sign in with your password")
+		return
+	}
 	var req struct {
 		Phone string `json:"phone"`
 	}
@@ -44,6 +48,10 @@ func (s *Server) handleRequestOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
+	if !s.OTPEnabled {
+		writeError(w, http.StatusForbidden, "otp_disabled", "SMS codes are off; sign in with your password")
+		return
+	}
 	var req struct {
 		Phone string `json:"phone"`
 		Code  string `json:"code"`

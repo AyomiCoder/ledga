@@ -90,3 +90,37 @@ func (s *Server) handleRenameBusiness(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, b)
 }
+
+// handleRegister creates an account with phone + password. Only while SMS codes are off;
+// with SMS on, new accounts confirm their phone with a code first.
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if s.OTPEnabled {
+		writeError(w, http.StatusForbidden, "use_otp", "sign up with an SMS code")
+		return
+	}
+	var req struct {
+		Phone    string `json:"phone"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req, maxBodyBytes) {
+		return
+	}
+	phone, err := auth.NormalizePhone(req.Phone)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_phone", "enter a valid Nigerian mobile number")
+		return
+	}
+	token, user, err := s.Auth.Register(r.Context(), phone, req.Password)
+	switch {
+	case errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, "weak_password", "password must be 6 to 72 characters")
+		return
+	case errors.Is(err, auth.ErrPhoneTaken):
+		writeError(w, http.StatusConflict, "phone_taken", "this phone number already has an account; sign in instead")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": user, "business": nil})
+}

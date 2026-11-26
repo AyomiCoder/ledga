@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_BANDS, defaultRateCards, formatNaira, type Kobo, type RateCard } from '@ledjah/ledger';
-import { ApiError, createBusiness, getMe, loginWithPassword, requestCode, setPassword, verifyCode, type ApiBusiness } from '../api';
+import { ApiError, SMS_ENABLED, createBusiness, getMe, loginWithPassword, register, requestCode, setPassword, verifyCode, type ApiBusiness } from '../api';
 import { completeSetup } from '../book';
 import { PROVIDER_LABEL, providerLabel } from '../copy';
 import { t } from '../i18n';
@@ -13,14 +13,19 @@ import { ChargeTableView, LanguageList } from './Settings';
 /**
  * First run, as on the canvas: Welcome → Language → Phone (1 of 6) → SMS code (2) → POS (3) → Charges (4)
  * → Starting cash (5) → Starting POS balance (6). "I already have an account" goes Phone → Code and
- * brings the book back from the server.
+ * brings the book back from the server. While there is no SMS provider (SMS_ENABLED off), the code step is skipped:
+ * sign-up is Phone → Create password, and sign-in is Phone → Password.
  */
 type Step = 'welcome' | 'language' | 'phone' | 'code' | 'pwlogin' | 'password' | 'name' | 'provider' | 'charges' | 'chargeTable' | 'cash' | 'float';
 const PREV: Partial<Record<Step, Step>> = {
-  language: 'welcome', phone: 'language', code: 'phone', pwlogin: 'phone', password: 'code', name: 'password', provider: 'name',
+  language: 'welcome', phone: 'language', code: 'phone', pwlogin: 'phone', password: SMS_ENABLED ? 'code' : 'phone', name: 'password', provider: 'name',
   charges: 'provider', chargeTable: 'charges', cash: 'charges', float: 'cash',
 };
-const STEP_NO: Partial<Record<Step, number>> = { phone: 1, code: 2, password: 3, name: 4, provider: 5, charges: 6, cash: 7, float: 8 };
+const STEP_NO: Partial<Record<Step, number>> = SMS_ENABLED
+  ? { phone: 1, code: 2, password: 3, name: 4, provider: 5, charges: 6, cash: 7, float: 8 }
+  : { phone: 1, password: 2, name: 3, provider: 4, charges: 5, cash: 6, float: 7 };
+/** Steps before the POS balances, which come one per POS. */
+const FIXED_STEPS = SMS_ENABLED ? 7 : 6;
 const PROVIDERS = Object.keys(PROVIDER_LABEL) as Provider[];
 
 const DEFAULT_NAME = 'My POS';
@@ -46,8 +51,8 @@ export function Setup() {
     if (step === 'float' && floatIdx > 0) { setFloatIdx(floatIdx - 1); return; }
     setStep(PREV[step] ?? 'welcome');
   };
-  const n = step === 'float' ? 8 + floatIdx : STEP_NO[step];
-  const progress = n && !login ? <Progress step={n} of={7 + Math.max(accounts.length, 1)} /> : null;
+  const n = step === 'float' ? FIXED_STEPS + 1 + floatIdx : STEP_NO[step];
+  const progress = n && !login ? <Progress step={n} of={FIXED_STEPS + Math.max(accounts.length, 1)} /> : null;
 
   /** After an SMS code or a password: bring back an existing book, or carry on setting up. */
   async function afterSignIn(v: { token: string; user: { id: string; phone: string }; business: ApiBusiness | null }) {
@@ -61,7 +66,8 @@ export function Setup() {
       // Otherwise the app now has a business and a page, and leaves setup on its own.
       return;
     }
-    setStep('password');
+    // With SMS, a new account makes its password next. Without, it already has one.
+    setStep(SMS_ENABLED ? 'password' : 'name');
   }
 
   if (step === 'welcome') {
@@ -87,8 +93,9 @@ export function Setup() {
 
   if (step === 'phone') {
     return (
-      <PhoneStep progress={progress} value={phone} onChange={setPhone} onBack={back} onSent={() => setStep('code')}
-        onPassword={login ? () => setStep('pwlogin') : undefined} />
+      <PhoneStep progress={progress} value={phone} onChange={setPhone} onBack={back}
+        onSent={() => setStep(SMS_ENABLED ? 'code' : login ? 'pwlogin' : 'password')}
+        onPassword={login && SMS_ENABLED ? () => setStep('pwlogin') : undefined} />
     );
   }
 
@@ -97,6 +104,10 @@ export function Setup() {
   }
 
   if (step === 'password') {
+    if (!SMS_ENABLED) {
+      return <CreatePasswordStep progress={progress} phone={toE164(phone)} onBack={back} onRegistered={afterSignIn}
+        onSignIn={() => { setLogin(true); setStep('pwlogin'); }} />;
+    }
     return <CreatePasswordStep progress={progress} token={token?.token ?? ''} onDone={() => setStep('name')} />;
   }
 
@@ -304,6 +315,7 @@ function PhoneStep(props: {
   const valid = isNigerianMobile(props.value);
   async function send() {
     if (!valid || busy) return;
+    if (!SMS_ENABLED) { props.onSent(); return; }
     setBusy(true); setError('');
     try {
       await requestCode(toE164(props.value));
@@ -318,7 +330,7 @@ function PhoneStep(props: {
     <main className="screen">
       <TopBar onBack={props.onBack} />
       {props.progress}
-      <div className="intro"><h1 className="title">{t("What's your phone number?")}</h1><p className="sub">{t("We'll text you a code to confirm it's you.")}</p></div>
+      <div className="intro"><h1 className="title">{t("What's your phone number?")}</h1><p className="sub">{SMS_ENABLED ? t("We'll text you a code to confirm it's you.") : t('You sign in with your phone number and a password.')}</p></div>
       <form className="pad field" style={{ paddingTop: 24 }} onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <label htmlFor="phone">{t('Phone number')}</label>
         <div className="field-box">
@@ -329,7 +341,7 @@ function PhoneStep(props: {
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        <button type="button" className="btn" disabled={!valid || busy} onClick={send}>{busy ? t('Sending…') : t('Send code by SMS')}</button>
+        <button type="button" className="btn" disabled={!valid || busy} onClick={send}>{busy ? t('Sending…') : SMS_ENABLED ? t('Send code by SMS') : t('Continue')}</button>
         {props.onPassword && (
           <button type="button" className="btn btn-secondary" disabled={!valid} onClick={props.onPassword}>{t('Sign in with password')}</button>
         )}
@@ -377,36 +389,57 @@ function PasswordLoginStep(props: {
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button type="button" className="btn" disabled={password.length < 6 || busy} onClick={go}>{busy ? t('Checking…') : t('Sign in')}</button>
-        <button type="button" className="btn-text" onClick={props.onCode}>{t('Use an SMS code instead')}</button>
+        {SMS_ENABLED && <button type="button" className="btn-text" onClick={props.onCode}>{t('Use an SMS code instead')}</button>}
       </div>
     </main>
   );
 }
 
-function CreatePasswordStep(props: { progress: React.ReactNode; token: string; onDone: () => void }) {
+type SignedIn = Awaited<ReturnType<typeof register>>;
+
+/**
+ * With SMS: the account exists already (from the code) and this adds a password, which can be skipped.
+ * Without SMS: this creates the account itself from the phone number and password.
+ */
+function CreatePasswordStep(props: { progress: React.ReactNode } & (
+  | { token: string; onDone: () => void }
+  | { phone: string; onBack: () => void; onRegistered: (v: SignedIn) => Promise<void>; onSignIn: () => void }
+)) {
   const [password, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [taken, setTaken] = useState(false);
+  const signup = 'phone' in props;
   async function save() {
     if (password.length < 6 || busy) return;
-    setBusy(true); setError('');
-    try { await setPassword(props.token, password); props.onDone(); } catch (e) { setError(errorText(e)); setBusy(false); }
+    setBusy(true); setError(''); setTaken(false);
+    try {
+      if ('phone' in props) await props.onRegistered(await register(props.phone, password));
+      else { await setPassword(props.token, password); props.onDone(); }
+    } catch (e) {
+      setTaken(e instanceof ApiError && e.code === 'phone_taken');
+      setError(errorText(e));
+      setBusy(false);
+    }
   }
   return (
     <main className="screen">
-      <div className="topbar" />
+      {'phone' in props ? <TopBar onBack={props.onBack} /> : <div className="topbar" />}
       {props.progress}
       <div className="intro">
         <h1 className="title">{t('Create a password')}</h1>
-        <p className="sub">{t('Sign in with it next time, even without an SMS. At least 6 characters.')}</p>
+        <p className="sub">{signup ? t("You'll sign in with it and your phone number. At least 6 characters.")
+          : t('Sign in with it next time, even without an SMS. At least 6 characters.')}</p>
       </div>
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <PasswordField id="new-password" label={t('Password')} value={password} onChange={setPw} autoComplete="new-password" />
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        <button type="button" className="btn" disabled={password.length < 6 || busy} onClick={save}>{busy ? t('Saving…') : t('Save password')}</button>
-        <button type="button" className="btn-text" onClick={props.onDone}>{t('Skip for now')}</button>
+        <button type="button" className="btn" disabled={password.length < 6 || busy} onClick={save}>{busy ? (signup ? t('Creating…') : t('Saving…')) : signup ? t('Create account') : t('Save password')}</button>
+        {'phone' in props
+          ? taken && <button type="button" className="btn btn-secondary" onClick={props.onSignIn}>{t('Sign in instead')}</button>
+          : <button type="button" className="btn-text" onClick={props.onDone}>{t('Skip for now')}</button>}
       </div>
     </main>
   );
@@ -556,7 +589,8 @@ function errorText(e: unknown): string {
     case 'sms_failed': return t("We couldn't send the code. Try again.");
     case 'invalid_code': return t('That code is wrong or has expired.');
     case 'invalid_password': return t('Wrong phone number or password.');
-    case 'too_many_logins': return t('Too many wrong passwords. Wait 15 minutes or use an SMS code.');
+    case 'too_many_logins': return SMS_ENABLED ? t('Too many wrong passwords. Wait 15 minutes or use an SMS code.') : t('Too many wrong passwords. Wait 15 minutes and try again.');
+    case 'phone_taken': return t('This number already has an account. Sign in instead.');
     case 'weak_password': return t('Use at least 6 characters.');
     default: return t('Something went wrong. Try again.');
   }

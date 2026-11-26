@@ -19,6 +19,7 @@ type Server struct {
 	Payments   billing.PaymentProvider
 	Log        *slog.Logger
 	CORSOrigin string
+	OTPEnabled bool             // SMS-code sign-in; when off, sign-up is phone + password
 	Now        func() time.Time // injectable clock; defaults to time.Now
 }
 
@@ -39,6 +40,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/verify", s.handleVerify)
 	mux.Handle("POST /v1/auth/logout", s.requireAuth(s.handleLogout))
 	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /v1/auth/register", s.handleRegister)
 	mux.Handle("POST /v1/auth/password", s.requireAuth(s.handleSetPassword))
 
 	mux.Handle("GET /v1/me", s.requireAuth(s.handleMe))

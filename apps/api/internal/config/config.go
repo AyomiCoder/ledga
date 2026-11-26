@@ -17,6 +17,9 @@ type Config struct {
 	// OTPPepper is mixed into OTP hashes so a leaked otp_codes table can't be
 	// brute-forced offline. Required in prod.
 	OTPPepper string
+	// OTPEnabled turns on sign-in by SMS code. Off until an SMS provider is set up;
+	// then people sign up and sign in with phone + password only.
+	OTPEnabled bool
 }
 
 func (c Config) IsDev() bool { return c.Env == "dev" }
@@ -34,6 +37,7 @@ func load(getenv func(string) string) (Config, error) {
 		CORSOrigin:           getenv("CORS_ORIGIN"),
 		OTPPepper:            getenv("OTP_PEPPER"),
 		Port:                 8080,
+		OTPEnabled:           getenv("OTP_ENABLED") == "true",
 	}
 	if c.Env == "" {
 		c.Env = "dev"
