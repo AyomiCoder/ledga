@@ -23,7 +23,8 @@ func (s *Server) handleRequestOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_phone", "enter a valid Nigerian mobile number")
 		return
 	}
-	switch err := s.Auth.RequestOTP(r.Context(), phone); {
+	devCode, err := s.Auth.RequestOTP(r.Context(), phone)
+	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		writeError(w, http.StatusTooManyRequests, "too_many_requests", "too many codes requested; try again later")
 	case errors.Is(err, auth.ErrSMSFailed):
@@ -31,10 +32,14 @@ func (s *Server) handleRequestOTP(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{
+		res := map[string]any{
 			"sent":                 true,
 			"resend_after_seconds": int(auth.OTPResendAfter / time.Second),
-		})
+		}
+		if devCode != "" {
+			res["dev_code"] = devCode // APP_ENV=dev only, until a real SMS provider is set up
+		}
+		writeJSON(w, http.StatusOK, res)
 	}
 }
 
@@ -89,14 +94,20 @@ type daysView struct {
 }
 
 type meResponse struct {
-	User     auth.User         `json:"user"`
-	Business *account.Business `json:"business"`
-	Outlet   *account.Outlet   `json:"outlet"`
-	Days     *daysView         `json:"days"`
+	User        auth.User         `json:"user"`
+	HasPassword bool              `json:"has_password"`
+	Business    *account.Business `json:"business"`
+	Outlet      *account.Outlet   `json:"outlet"`
+	Days        *daysView         `json:"days"`
 }
 
 func (s *Server) buildMe(ctx context.Context, u auth.User) (meResponse, error) {
 	me := meResponse{User: u}
+	has, err := s.Auth.HasPassword(ctx, u.ID)
+	if err != nil {
+		return me, err
+	}
+	me.HasPassword = has
 	if u.BusinessID == nil {
 		return me, nil
 	}

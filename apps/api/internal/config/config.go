@@ -42,7 +42,7 @@ func load(getenv func(string) string) (Config, error) {
 		return c, fmt.Errorf("APP_ENV must be dev or prod, got %q", c.Env)
 	}
 	if c.CORSOrigin == "" {
-		c.CORSOrigin = "http://localhost:5173"
+		c.CORSOrigin = "http://localhost:5180"
 	}
 	if p := getenv("PORT"); p != "" {
 		n, err := strconv.Atoi(p)

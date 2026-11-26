@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  expectedFloats,
   formatNaira,
-  isBalanced,
+  isPosBalanced,
+  posOf,
+  posVariance,
   suggestCauses,
-  variance,
   type AdjustmentReason,
   type Entry,
   type Kobo,
@@ -12,9 +14,11 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useLocation } from 'wouter';
 import { accountForGap, addEntry, closeDay, removeEntry, settlePending } from '../book';
-import { entryLabel, PROVIDER_LABEL, TYPE_LABEL } from '../copy';
+import { entryLabel, typeLabel } from '../copy';
+import { t } from '../i18n';
 import { deleteKV, getKV, setKV, type ClosingDraft, type StoredDay } from '../db';
 import { useBook, useBusiness, useRateCards, type Book } from '../hooks';
+import { namedDayPos } from '../pos';
 import { AmountDisplay, buzz, Choice, Icon, NumberPad, Progress, TopBar, useAmount } from '../ui';
 
 export function CloseDay({ day }: { day: StoredDay }) {
@@ -23,55 +27,69 @@ export function CloseDay({ day }: { day: StoredDay }) {
   const business = useBusiness();
   const [, navigate] = useLocation();
 
-  // A draft from an older page is stale.
+  // A draft from an older page (or an older app version) is stale.
   useEffect(() => {
-    if (draft && draft.dayId !== day.id) void deleteKV('closing');
+    if (draft && (draft.dayId !== day.id || !draft.floats)) void deleteKV('closing');
   }, [draft, day.id]);
 
-  if (draft === undefined || !book) return <main className="screen" />;
-  const d: ClosingDraft = draft && draft.dayId === day.id ? draft : { dayId: day.id, cash: null, float: null };
+  if (draft === undefined || !book || business === undefined) return <main className="screen" />;
+  const d: ClosingDraft = draft && draft.dayId === day.id && draft.floats ? draft : { dayId: day.id, cash: null, floats: {} };
   const save = (next: Partial<ClosingDraft>) => setKV('closing', { ...d, ...next });
+  const pos = namedDayPos(day, business);
+  const steps = 1 + pos.length;
 
   if (d.cash === null) {
     return (
-      <CountStep key="cash" step={1} title="How much cash do you have?" sub="Count all the cash at your stand and type the total."
+      <CountStep key="cash" step={1} of={steps} title={t('How much cash do you have?')} sub={t('Count all the cash at your stand and type the total.')}
         onBack={() => { void deleteKV('closing'); navigate('/'); }}
         onDone={(k) => save({ cash: k })} />
     );
   }
-  if (d.float === null) {
-    const provider = business?.provider === 'other' ? business.providerOther || 'POS' : PROVIDER_LABEL[business?.provider ?? 'moniepoint'];
+  const nextIdx = pos.findIndex((p) => d.floats[p.id] === undefined);
+  if (nextIdx >= 0) {
+    const p = pos[nextIdx]!;
+    const prev = pos[nextIdx - 1];
     return (
-      <CountStep key="float" step={2} title="What's your POS balance?" sub={`Check the balance on your ${provider} app and type it.`}
-        onBack={() => save({ cash: null })}
-        onDone={(k) => save({ float: k })} />
+      <CountStep key={p.id} step={2 + nextIdx} of={steps}
+        title={pos.length > 1 ? t("What's your {provider} balance?", { provider: p.label }) : t("What's your POS balance?")}
+        sub={t('Check the balance on your {provider} app and type it.', { provider: p.label })}
+        onBack={() => {
+          if (!prev) { save({ cash: null }); return; }
+          const { [prev.id]: _drop, ...rest } = d.floats;
+          save({ floats: rest });
+        }}
+        onDone={(k) => save({ floats: { ...d.floats, [p.id]: k } })} />
     );
   }
 
-  const v = variance(book.summary, d.cash, d.float);
-  if (isBalanced(v)) {
+  const v = posVariance(day, book.entries, d.cash, d.floats);
+  if (isPosBalanced(v)) {
     return (
       <Balanced book={book} onSign={async () => {
-        await closeDay(day.id, { cash: d.cash!, float: d.float! });
+        await closeDay(day.id, { cash: d.cash!, floats: d.floats });
         await deleteKV('closing');
         buzz();
-        navigate('/');
+        navigate(`/history/${day.id}?share=1`); // straight to sharing the day book
       }} />
     );
   }
-  return <AccountForIt book={book} actual={{ cash: d.cash, float: d.float }} onBack={() => save({ float: null })} />;
+  const lastPos = pos[pos.length - 1]!;
+  return (
+    <AccountForIt book={book} pos={pos} actual={{ cash: d.cash, floats: d.floats }}
+      onBack={() => { const { [lastPos.id]: _drop, ...rest } = d.floats; save({ floats: rest }); }} />
+  );
 }
 
-function CountStep(props: { step: number; title: string; sub: string; onBack: () => void; onDone: (k: Kobo) => void }) {
+function CountStep(props: { step: number; of: number; title: string; sub: string; onBack: () => void; onDone: (k: Kobo) => void }) {
   const amount = useAmount();
   return (
     <main className="screen">
       <TopBar onBack={props.onBack} />
-      <Progress step={props.step} of={2} />
+      <Progress step={props.step} of={props.of} />
       <div className="intro"><h1 className="title">{props.title}</h1><p className="sub">{props.sub}</p></div>
-      <div className="grow" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AmountDisplay kobo={amount.kobo} /></div>
+      <div className="grow" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 96 }}><AmountDisplay kobo={amount.kobo} /></div>
       <NumberPad onPress={amount.press} />
-      <div className="actions"><button type="button" className="btn" onClick={() => props.onDone(amount.kobo)}>Continue</button></div>
+      <div className="actions"><button type="button" className="btn" onClick={() => props.onDone(amount.kobo)}>{t('Continue')}</button></div>
     </main>
   );
 }
@@ -83,15 +101,27 @@ type Option =
   | { id: 'pending' }
   | { id: 'reason'; reason: AdjustmentReason; title: string; desc: string };
 
-function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Kobo; float: Kobo }; onBack: () => void }) {
+type NamedPos = ReturnType<typeof namedDayPos>[number];
+
+function AccountForIt({ book, pos, actual, onBack }: {
+  book: Book; pos: NamedPos[]; actual: { cash: Kobo; floats: Record<string, Kobo> }; onBack: () => void;
+}) {
   const cards = useRateCards();
   const [, navigate] = useLocation();
-  const v = variance(book.summary, actual.cash, actual.float);
-  const side: 'cash' | 'float' = v.cash !== 0 ? 'cash' : 'float';
-  const gap = v[side];
+  const day = book.day;
+  const pv = posVariance(day, book.entries, actual.cash, actual.floats);
+  const expected = expectedFloats(day, book.entries);
+  // Fix one gap at a time: cash first, then each POS. A missing withdrawal or transfer shows up as
+  // cash and one POS moving opposite ways, so the hints look at cash together with the POS most off.
+  const posGapId = pos.find((p) => pv.floats[p.id] !== 0)?.id;
+  const side: 'cash' | 'float' = pv.cash !== 0 ? 'cash' : 'float';
+  const pairPos = side === 'float' ? posGapId! : [...pos].sort((a, b) => Math.abs(pv.floats[b.id] ?? 0) - Math.abs(pv.floats[a.id] ?? 0))[0]!.id;
+  const v = { cash: pv.cash, float: pv.floats[pairPos] ?? 0 };
+  const gap = side === 'cash' ? pv.cash : v.float;
   const short = gap < 0;
-  const dayEntries = book.entries.filter((e) => e.dayId === book.day.id);
-  const suggestions = cards ? suggestCauses({ variance: v, cards, openPending: book.pending, dayEntries }) : [];
+  const dayEntries = book.entries.filter((e) => e.dayId === day.id && posOf(day, e) === pairPos);
+  const pendingHere = book.pending.filter((e) => posOf(day, e) === pairPos);
+  const suggestions = cards ? suggestCauses({ variance: v, cards, openPending: pendingHere, dayEntries }) : [];
   const pendingHint = suggestions.find((s): s is Extract<Suggestion, { kind: 'pending' }> => s.kind === 'pending');
 
   const options: Option[] = [];
@@ -99,16 +129,16 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
   options.push(unlogged ? { id: 'unlogged', s: unlogged } : { id: 'forgot' });
   const dup = suggestions.find((s): s is Extract<Suggestion, { kind: 'duplicate' }> => s.kind === 'duplicate');
   if (dup) options.push({ id: 'duplicate', s: dup });
-  const pendingFits = book.pending.length > 0 && ((side === 'cash' && short) || (side === 'float' && !short));
+  const pendingFits = pendingHere.length > 0 && ((side === 'cash' && short) || (side === 'float' && !short));
   if (pendingFits) options.push({ id: 'pending' });
-  if (short && side === 'float') options.push({ id: 'reason', reason: 'pos_fees', title: 'POS fees', desc: 'Saved as fees for today' });
+  if (short && side === 'float') options.push({ id: 'reason', reason: 'pos_fees', title: t('POS fees'), desc: t('Saved as fees for today') });
   if (short && side === 'cash') {
-    options.push({ id: 'reason', reason: 'personal', title: 'I took it out for myself', desc: 'Not counted against your profit' });
-    options.push({ id: 'reason', reason: 'expense', title: 'I spent it on the business', desc: 'Saved as an expense' });
+    options.push({ id: 'reason', reason: 'personal', title: t('I took it out for myself'), desc: t('Not counted against your profit') });
+    options.push({ id: 'reason', reason: 'expense', title: t('I spent it on the business'), desc: t('Saved as an expense') });
   }
   options.push(short
-    ? { id: 'reason', reason: 'unknown', title: "I don't know", desc: 'Saved as missing money' }
-    : { id: 'reason', reason: 'extra', title: "I don't know", desc: 'Saved as extra money' });
+    ? { id: 'reason', reason: 'unknown', title: t("I don't know"), desc: t('Saved as missing money') }
+    : { id: 'reason', reason: 'extra', title: t("I don't know"), desc: t('Saved as extra money') });
 
   const likely = (o: Option) =>
     o.id === 'unlogged' || o.id === 'duplicate' || (o.id === 'pending' && !!pendingHint) ||
@@ -123,19 +153,19 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
   useEffect(() => {
     const first = options.find(likely);
     setPicked(first ? key(first) : null);
-    setPendingId(pendingHint?.entryId ?? book.pending[0]?.id ?? null);
+    setPendingId(pendingHint?.entryId ?? pendingHere[0]?.id ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v.cash, v.float, cardsReady, book.pending.length]);
+  }, [v.cash, v.float, side, pairPos, cardsReady, book.pending.length]);
 
   const chosen = options.find((o) => key(o) === picked);
 
   async function apply() {
     if (!chosen) return;
-    const dayId = book.day.id;
+    const dayId = day.id;
     switch (chosen.id) {
       case 'unlogged': {
         const { type, amount, charge, chargeMethod } = chosen.s;
-        await addEntry({ dayId, type, amount, charge, fee: 0, chargeMethod, chargeCustom: false, status: 'done' });
+        await addEntry({ dayId, type, amount, charge, fee: 0, chargeMethod, chargeCustom: false, status: 'done', posId: pairPos });
         break;
       }
       case 'duplicate':
@@ -145,7 +175,7 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
         navigate('/new?then=close');
         return;
       case 'pending': {
-        const p = book.pending.find((e) => e.id === pendingId);
+        const p = pendingHere.find((e) => e.id === pendingId);
         if (!p) return;
         const credited = (pendingHint?.entryId === p.id && pendingHint.explains === 'credited') || side === 'float';
         if (credited) await settlePending(p.id, dayId);
@@ -153,7 +183,7 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
         break;
       }
       case 'reason':
-        await accountForGap({ dayId, side, gap, reason: chosen.reason });
+        await accountForGap({ dayId, side, gap, reason: chosen.reason, posId: pairPos });
         break;
     }
     buzz();
@@ -162,30 +192,32 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
   return (
     <main className="screen">
       <TopBar onBack={onBack} />
-      <div className="pad" style={{ paddingTop: 12 }}>
-        <div className="card card-pad">
-          <GapLine label="Cash" expected={book.summary.expectedCash} actual={actual.cash} gap={v.cash} />
-          <GapLine label="POS balance" expected={book.summary.expectedFloat} actual={actual.float} gap={v.float} />
+      <div className="pad" style={{ paddingTop: 18 }}>
+        <div className="card" style={{ padding: '6px 16px' }}>
+          <GapLine label={t('Cash')} expected={book.summary.expectedCash} actual={actual.cash} gap={pv.cash} />
+          {pos.map((p) => (
+            <GapLine key={p.id} label={pos.length > 1 ? p.label : t('POS balance')} expected={expected[p.id] ?? 0} actual={actual.floats[p.id] ?? 0} gap={pv.floats[p.id] ?? 0} />
+          ))}
         </div>
       </div>
       <div className="intro">
-        <h1 className="title">{short ? `What happened to the ${formatNaira(-gap)}?` : `Where did the extra ${formatNaira(gap)} come from?`}</h1>
-        <p className="sub">{side === 'cash' ? 'Your cash' : 'Your POS balance'} is {short ? 'short' : 'over'}. Pick the reason so your book stays right.</p>
+        <h1 className="title">{short ? t('What happened to the {amount}?', { amount: formatNaira(-gap) }) : t('Where did the extra {amount} come from?', { amount: formatNaira(gap) })}</h1>
+        <p className="sub">{t('Pick the reason so your book stays right.')}</p>
       </div>
-      <div role="radiogroup" aria-label="Reason" className="pad stack" style={{ paddingTop: 16 }}>
+      <div role="radiogroup" aria-label={t('Reason')} className="pad stack" style={{ paddingTop: 16 }}>
         {options.map((o) => (
           <Choice key={key(o)} checked={picked === key(o)} onSelect={() => setPicked(key(o))} likely={likely(o)} {...describe(o, book)} />
         ))}
-        {chosen?.id === 'pending' && book.pending.length > 0 && (
-          <div role="radiogroup" aria-label="Which pending transaction" className="stack" style={{ paddingLeft: 12 }}>
-            {book.pending.map((p) => (
+        {chosen?.id === 'pending' && pendingHere.length > 0 && (
+          <div role="radiogroup" aria-label={t('Which pending transaction')} className="stack" style={{ paddingLeft: 12 }}>
+            {pendingHere.map((p) => (
               <Choice key={p.id} checked={pendingId === p.id} onSelect={() => setPendingId(p.id)}
                 title={`${formatNaira(p.amount)} · ${entryLabel(p)}`} desc={p.customerPhone ?? undefined} />
             ))}
           </div>
         )}
       </div>
-      <div className="actions"><button type="button" className="btn" disabled={!chosen} onClick={apply}>Continue</button></div>
+      <div className="actions"><button type="button" className="btn" disabled={!chosen} onClick={apply}>{t('Continue')}</button></div>
     </main>
   );
 }
@@ -193,15 +225,15 @@ function AccountForIt({ book, actual, onBack }: { book: Book; actual: { cash: Ko
 function describe(o: Option, book: Book): { title: string; desc: string } {
   switch (o.id) {
     case 'unlogged':
-      return { title: 'I forgot to write an entry', desc: `Add the ${formatNaira(o.s.amount)} "${TYPE_LABEL[o.s.type]}"` };
+      return { title: t('I forgot to write an entry'), desc: t('Add the {amount} "{type}"', { amount: formatNaira(o.s.amount), type: typeLabel(o.s.type) }) };
     case 'duplicate': {
       const e = book.entries.find((x) => x.id === o.s.entryId) as Entry | undefined;
-      return { title: 'I wrote an entry twice', desc: `Remove the extra ${formatNaira(o.s.amount)}${e ? ` "${entryLabel(e)}"` : ''}` };
+      return { title: t('I wrote an entry twice'), desc: t('Remove the extra {amount}', { amount: formatNaira(o.s.amount) }) + (e ? ` "${entryLabel(e)}"` : '') };
     }
     case 'forgot':
-      return { title: 'I forgot to write an entry', desc: "We'll open a new entry" };
+      return { title: t('I forgot to write an entry'), desc: t("We'll open a new entry") };
     case 'pending':
-      return { title: 'A transaction is pending', desc: 'Pick it from your pending list' };
+      return { title: t('A transaction is pending'), desc: t('Pick it from your pending list') };
     case 'reason':
       return { title: o.title, desc: o.desc };
   }
@@ -212,14 +244,14 @@ function GapLine({ label, expected, actual, gap }: { label: string; expected: Ko
     <div className="line">
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="label">{label}</span>
-        <span className="small" style={{ fontSize: 13 }}>Should be {formatNaira(expected)} · you have {formatNaira(actual)}</span>
+        <span className="small">{t('Should be {expected} · you have {actual}', { expected: formatNaira(expected), actual: formatNaira(actual) })}</span>
       </span>
       {gap === 0 ? (
-        <span className="badge badge-over">Right</span>
+        <span className="badge badge-over">{t('Right')}</span>
       ) : (
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="value">{formatNaira(Math.abs(gap))}</span>
-          <span className={`badge ${gap < 0 ? 'badge-short' : 'badge-over'}`}>{gap < 0 ? 'Short' : 'Over'}</span>
+          <span className="value">{t(gap < 0 ? '{amount} short' : '{amount} over', { amount: formatNaira(Math.abs(gap)) })}</span>
+          <span className={`badge ${gap < 0 ? 'badge-short' : 'badge-over'}`}>{gap < 0 ? t('Short') : t('Over')}</span>
         </span>
       )}
     </div>
@@ -229,33 +261,35 @@ function GapLine({ label, expected, actual, gap }: { label: string; expected: Ko
 function Balanced({ book, onSign }: { book: Book; onSign: () => void }) {
   const s = book.summary;
   const rows: Array<[string, string, string?]> = [
-    ['Charges', formatNaira(s.charges)],
-    ...(s.fees ? [['POS fees', formatNaira(-s.fees)] as [string, string]] : []),
-    ...(s.expenses ? [['Expenses', formatNaira(-s.expenses)] as [string, string]] : []),
-    ['Profit today', formatNaira(s.profit), 'profit'],
-    ...(s.missing ? [['Missing money', formatNaira(-s.missing), 'missing'] as [string, string, string]] : []),
-    ['Entries', String(s.count)],
-    ...(book.pending.length ? [['Still pending', String(book.pending.length)] as [string, string]] : []),
+    [t('Charges'), formatNaira(s.charges)],
+    ...(s.fees ? [[t('POS fees'), formatNaira(-s.fees)] as [string, string]] : []),
+    ...(s.expenses ? [[t('Expenses'), formatNaira(-s.expenses)] as [string, string]] : []),
+    [t('Profit today'), formatNaira(s.profit), 'profit'],
+    ...(s.missing ? [[t('Missing money'), formatNaira(-s.missing), 'missing'] as [string, string, string]] : []),
+    [t('Entries'), String(s.count)],
+    ...(book.pending.length ? [[t('Still pending'), String(book.pending.length)] as [string, string]] : []),
   ];
   return (
     <main className="screen">
       <div className="pad grow" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 }}>
-        <span className="mark"><Icon name="check" size={32} stroke={2.4} /></span>
+        <span className="mark"><Icon name="check" size={30} stroke={2.4} /></span>
         <div className="stack">
-          <h1 className="title-xl">Page {book.day.pageNo} is balanced</h1>
-          <p className="sub">Everything is accounted for. Tomorrow starts with what you have now.</p>
+          <h1 className="title-xl">{t('Page {n} is balanced', { n: book.day.pageNo })}</h1>
+          <p className="sub">{t('Everything is accounted for. Tomorrow starts with what you have now.')}</p>
         </div>
         <div className="card card-pad">
           {rows.map(([k, val, kind]) => (
             <div className="line" key={k}>
               <span className="label">{k}</span>
-              <span className="value" style={kind === 'profit' ? { fontSize: 20, fontWeight: 700, color: s.profit < 0 ? 'var(--red)' : 'var(--green)' }
+              <span className="value" style={kind === 'profit' ? { fontSize: 18, fontWeight: 700, color: s.profit < 0 ? 'var(--red)' : 'var(--green)' }
                 : kind === 'missing' ? { color: 'var(--red)' } : undefined}>{val}</span>
             </div>
           ))}
         </div>
       </div>
-      <div className="actions"><button type="button" className="btn" onClick={onSign}>Sign off page {book.day.pageNo}</button></div>
+      <div className="actions" style={{ paddingTop: 0 }}>
+        <button type="button" className="btn" onClick={onSign}>{t('Sign off page {n}', { n: book.day.pageNo })}</button>
+      </div>
     </main>
   );
 }

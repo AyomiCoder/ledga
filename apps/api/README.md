@@ -25,7 +25,7 @@ OTP codes are printed in the server log.
 | `APP_ENV` | `dev` | `dev` or `prod` |
 | `PAYMENT_WEBHOOK_SECRET` | `dev-webhook-secret` in dev | required in prod |
 | `OTP_PEPPER` | `dev-otp-pepper` in dev | required in prod; mixed into OTP hashes |
-| `CORS_ORIGIN` | `http://localhost:5173` | |
+| `CORS_ORIGIN` | `http://localhost:5180` | |
 | `TEST_DATABASE_URL` | unset | integration tests skip unless set |
 
 ## Endpoints

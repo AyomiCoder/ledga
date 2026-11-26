@@ -109,20 +109,13 @@ func pushDay(ctx context.Context, tx pgx.Tx, sc Scope, d *Day) (*Rejection, erro
 		FROM business_days WHERE id = $1 FOR UPDATE`, d.ID).
 		Scan(&outletID, &curDate, &closedAt, &closeCash, &closeFlt, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var otherID string
-		err := tx.QueryRow(ctx, `SELECT id FROM business_days WHERE outlet_id = $1 AND date = $2`, sc.OutletID, date).Scan(&otherID)
-		if err == nil {
-			return reject(d.ID, CodeDayConflict, "day %s already exists for %s", otherID, d.Date), nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
+		// Several pages may share a date (signed off early, then reopened); billing still counts the date once.
 		_, err = tx.Exec(ctx, `
 			INSERT INTO business_days (id, outlet_id, page_no, date, opening_cash_kobo, opening_float_kobo,
-				closing_cash_kobo, closing_float_kobo, closed_at, client_updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+				closing_cash_kobo, closing_float_kobo, closed_at, client_updated_at, pos)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			d.ID, sc.OutletID, d.PageNo, date, d.OpeningCashKobo, d.OpeningFloatKobo,
-			d.ClosingCashKobo, d.ClosingFloatKobo, d.ClosedAt, d.UpdatedAt)
+			d.ClosingCashKobo, d.ClosingFloatKobo, d.ClosedAt, d.UpdatedAt, posJSON(d.Pos))
 		return nil, err
 	}
 	if err != nil {
@@ -147,11 +140,20 @@ func pushDay(ctx context.Context, tx pgx.Tx, sc Scope, d *Day) (*Rejection, erro
 	_, err = tx.Exec(ctx, `
 		UPDATE business_days SET page_no = $2, opening_cash_kobo = $3, opening_float_kobo = $4,
 			closing_cash_kobo = $5, closing_float_kobo = $6, closed_at = $7,
-			client_updated_at = $8, server_seq = nextval('sync_seq')
+			client_updated_at = $8, pos = $9, server_seq = nextval('sync_seq')
 		WHERE id = $1`,
 		d.ID, d.PageNo, d.OpeningCashKobo, d.OpeningFloatKobo,
-		d.ClosingCashKobo, d.ClosingFloatKobo, d.ClosedAt, d.UpdatedAt)
+		d.ClosingCashKobo, d.ClosingFloatKobo, d.ClosedAt, d.UpdatedAt, posJSON(d.Pos))
 	return nil, err
+}
+
+// posJSON stores a page's POS list as JSONB, or NULL for single-POS pages.
+func posJSON(p []DayPos) []byte {
+	if len(p) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(p) // plain structs: can't fail
+	return b
 }
 
 func eqPtr(a, b *int64) bool {
@@ -219,12 +221,12 @@ func pushEntry(ctx context.Context, tx pgx.Tx, sc Scope, e *Entry, dayDates map[
 	_, err = tx.Exec(ctx, `
 		INSERT INTO entries (id, outlet_id, day_id, user_id, type, amount_kobo, charge_kobo, fee_kobo,
 			charge_method, charge_custom, status, link_kind, link_id, adjustment_reason,
-			cash_delta_kobo, float_delta_kobo, customer_phone, reference, note, created_at, received_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+			cash_delta_kobo, float_delta_kobo, customer_phone, reference, note, created_at, received_at, pos_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 		ON CONFLICT (id) DO NOTHING`,
 		e.ID, sc.OutletID, e.DayID, sc.UserID, e.Type, e.AmountKobo, e.ChargeKobo, e.FeeKobo,
 		e.ChargeMethod, e.ChargeCustom, e.Status, e.LinkKind, e.LinkID, e.AdjustmentReason,
-		e.CashDeltaKobo, e.FloatDeltaKobo, e.CustomerPhone, e.Reference, e.Note, e.CreatedAt, now)
+		e.CashDeltaKobo, e.FloatDeltaKobo, e.CustomerPhone, e.Reference, e.Note, e.CreatedAt, now, e.PosID)
 	return nil, err
 }
 
@@ -249,7 +251,7 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id, outlet_id, page_no, date, opening_cash_kobo, opening_float_kobo,
-				closing_cash_kobo, closing_float_kobo, closed_at, client_updated_at, server_seq
+				closing_cash_kobo, closing_float_kobo, closed_at, client_updated_at, server_seq, pos
 			FROM business_days WHERE outlet_id = $1 AND server_seq > $2
 			ORDER BY server_seq LIMIT $3`, outletID, since, limit+1)
 		if err != nil {
@@ -259,10 +261,14 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 			var (
 				d    Day
 				date time.Time
+				pos  []byte
 			)
 			err := r.Scan(&d.ID, &d.OutletID, &d.PageNo, &date, &d.OpeningCashKobo, &d.OpeningFloatKobo,
-				&d.ClosingCashKobo, &d.ClosingFloatKobo, &d.ClosedAt, &d.UpdatedAt, &d.ServerSeq)
+				&d.ClosingCashKobo, &d.ClosingFloatKobo, &d.ClosedAt, &d.UpdatedAt, &d.ServerSeq, &pos)
 			d.Date = date.Format(time.DateOnly)
+			if err == nil && len(pos) > 0 {
+				err = json.Unmarshal(pos, &d.Pos)
+			}
 			return d, err
 		})
 		if err != nil {
@@ -273,7 +279,7 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 			SELECT id, outlet_id, day_id, user_id, type, amount_kobo, charge_kobo, fee_kobo,
 				charge_method, charge_custom, status, link_kind, link_id, adjustment_reason,
 				cash_delta_kobo, float_delta_kobo, customer_phone, reference, note,
-				created_at, server_seq, received_at
+				created_at, server_seq, received_at, pos_id
 			FROM entries WHERE outlet_id = $1 AND server_seq > $2
 			ORDER BY server_seq LIMIT $3`, outletID, since, limit+1)
 		if err != nil {
@@ -284,7 +290,7 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 			err := r.Scan(&e.ID, &e.OutletID, &e.DayID, &e.UserID, &e.Type, &e.AmountKobo, &e.ChargeKobo, &e.FeeKobo,
 				&e.ChargeMethod, &e.ChargeCustom, &e.Status, &e.LinkKind, &e.LinkID, &e.AdjustmentReason,
 				&e.CashDeltaKobo, &e.FloatDeltaKobo, &e.CustomerPhone, &e.Reference, &e.Note,
-				&e.CreatedAt, &e.ServerSeq, &e.ReceivedAt)
+				&e.CreatedAt, &e.ServerSeq, &e.ReceivedAt, &e.PosID)
 			return e, err
 		})
 		if err != nil {

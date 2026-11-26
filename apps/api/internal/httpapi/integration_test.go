@@ -120,7 +120,7 @@ func newEnv(t *testing.T) *env {
 		Auth:       &auth.Service{DB: testPool, SMS: sms, Pepper: "test-pepper", Log: log},
 		Payments:   billing.FakeProvider{WebhookSecret: webhookSecret},
 		Log:        log,
-		CORSOrigin: "http://localhost:5173",
+		CORSOrigin: "http://localhost:5180",
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -325,10 +325,16 @@ type pullResp struct {
 		Date      string     `json:"date"`
 		ClosedAt  *time.Time `json:"closed_at"`
 		ServerSeq int64      `json:"server_seq"`
+		Pos       []struct {
+			ID          string `json:"id"`
+			Provider    string `json:"provider"`
+			OpeningKobo int64  `json:"opening_kobo"`
+		} `json:"pos"`
 	} `json:"days"`
 	Entries []struct {
-		ID        string `json:"id"`
-		ServerSeq int64  `json:"server_seq"`
+		ID        string  `json:"id"`
+		ServerSeq int64   `json:"server_seq"`
+		PosID     *string `json:"pos_id"`
 	} `json:"entries"`
 	RateCards []struct {
 		Kind  string `json:"kind"`
@@ -502,10 +508,10 @@ func TestIntegrationSyncPushIdempotent(t *testing.T) {
 	if rejectionCodes(p)[e1] != "id_conflict" {
 		t.Fatalf("cross-outlet id: %+v", p)
 	}
-	// A second day for the same date is a conflict.
+	// A second page on the same date (signed off, then reopened) is fine.
 	p = e.push(token, []map[string]any{dayJSON(newID(), "2026-02-02")}, nil)
-	if len(p.Rejected) != 1 || p.Rejected[0].Code != "day_conflict" {
-		t.Fatalf("day conflict: %+v", p)
+	if len(p.Rejected) != 0 || len(p.Accepted.Days) != 1 {
+		t.Fatalf("second page same date: %+v", p)
 	}
 	// Users without a business can't sync.
 	r := e.must(e.do("POST", "/v1/sync/push", e.login(randomPhone(t)), map[string]any{}), 409)
@@ -755,18 +761,99 @@ func TestIntegrationHealthAndCORS(t *testing.T) {
 		t.Fatalf("healthz: %s", r.raw)
 	}
 	req, _ := http.NewRequest("OPTIONS", e.srv.URL+"/v1/sync/push", nil)
-	req.Header.Set("Origin", "http://localhost:5173")
+	req.Header.Set("Origin", "http://localhost:5180")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" ||
+	if res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5180" ||
 		!strings.Contains(res.Header.Get("Access-Control-Allow-Headers"), "Authorization") {
 		t.Fatalf("preflight: %d %v", res.StatusCode, res.Header)
 	}
 	if r := e.must(e.do("GET", "/nope", "", nil), 404); r.errCode() != "not_found" {
 		t.Fatalf("404 shape: %s", r.raw)
+	}
+}
+
+func TestIntegrationSeveralPos(t *testing.T) {
+	e := newEnv(t)
+	token, _ := e.signup()
+	dayID, entryID := newID(), newID()
+	day := dayJSON(dayID, "2026-04-01")
+	day["pos"] = []map[string]any{
+		{"id": "mp", "provider": "moniepoint", "name": nil, "opening_kobo": 15000000, "closing_kobo": nil},
+		{"id": "op", "provider": "opay", "name": nil, "opening_kobo": 5000000, "closing_kobo": nil},
+	}
+	entry := entryJSON(entryID, dayID, "withdrawal")
+	entry["pos_id"] = "op"
+	if p := e.push(token, []map[string]any{day}, []map[string]any{entry}); len(p.Rejected) != 0 {
+		t.Fatalf("rejected: %+v", p.Rejected)
+	}
+	got := e.pull(token, 0)
+	if len(got.Days) != 1 || len(got.Days[0].Pos) != 2 || got.Days[0].Pos[1].ID != "op" || got.Days[0].Pos[0].OpeningKobo != 15000000 {
+		t.Fatalf("pos not round-tripped: %+v", got.Days)
+	}
+	if len(got.Entries) != 1 || got.Entries[0].PosID == nil || *got.Entries[0].PosID != "op" {
+		t.Fatalf("pos_id not round-tripped: %+v", got.Entries)
+	}
+
+	// The split has to add up to the day's POS total.
+	bad := dayJSON(newID(), "2026-04-02")
+	bad["pos"] = []map[string]any{{"id": "mp", "provider": "moniepoint", "opening_kobo": 1, "closing_kobo": nil}}
+	if p := e.push(token, []map[string]any{bad}, nil); rejectionCodes(p)[bad["id"].(string)] != "invalid_day" {
+		t.Fatalf("want invalid_day, got %+v", p.Rejected)
+	}
+}
+
+func TestIntegrationPasswordAndRename(t *testing.T) {
+	e := newEnv(t)
+	phone := randomPhone(t)
+	token := e.login(phone)
+	e.must(e.do("POST", "/v1/business", token, map[string]any{"name": "My POS", "provider": "opay", "language": "en"}), 201)
+
+	var before struct {
+		HasPassword bool `json:"has_password"`
+	}
+	e.must(e.do("GET", "/v1/me", token, nil), 200).decode(t, &before)
+	if before.HasPassword {
+		t.Fatal("new user should have no password")
+	}
+	if r := e.do("POST", "/v1/auth/password", token, map[string]string{"password": "123"}); r.Status != 400 || r.errCode() != "weak_password" {
+		t.Fatalf("short password: %d %s", r.Status, r.errCode())
+	}
+	e.must(e.do("POST", "/v1/auth/password", token, map[string]string{"password": "market123"}), 200)
+
+	// Sign in with the password, in any phone format.
+	r := e.must(e.do("POST", "/v1/auth/login", "", map[string]string{"phone": e164(phone), "password": "market123"}), 200)
+	pwToken := r.Body["token"].(string)
+	if r.Body["business"] == nil {
+		t.Fatal("login should return the business")
+	}
+
+	// Rename the business with the new session.
+	var b struct {
+		Name string `json:"name"`
+	}
+	e.must(e.do("PATCH", "/v1/business", pwToken, map[string]string{"name": "  Chinedu Ventures  "}), 200).decode(t, &b)
+	if b.Name != "Chinedu Ventures" {
+		t.Fatalf("name = %q", b.Name)
+	}
+	if r := e.do("PATCH", "/v1/business", pwToken, map[string]string{"name": " "}); r.Status != 400 {
+		t.Fatalf("blank name: %d", r.Status)
+	}
+
+	// Wrong passwords: the same error as an unknown phone, then a pause after 5.
+	if r := e.do("POST", "/v1/auth/login", "", map[string]string{"phone": randomPhone(t), "password": "market123"}); r.errCode() != "invalid_password" {
+		t.Fatalf("unknown phone: %s", r.errCode())
+	}
+	for i := 0; i < 5; i++ {
+		if r := e.do("POST", "/v1/auth/login", "", map[string]string{"phone": phone, "password": "wrong-one"}); r.errCode() != "invalid_password" {
+			t.Fatalf("attempt %d: %s", i, r.errCode())
+		}
+	}
+	if r := e.do("POST", "/v1/auth/login", "", map[string]string{"phone": phone, "password": "market123"}); r.Status != 429 {
+		t.Fatalf("after 5 failures want 429, got %d", r.Status)
 	}
 }

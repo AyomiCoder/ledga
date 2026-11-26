@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   chargeForEntry,
+  expectedFloats,
   formatNaira,
   naira,
   QUICK_CHARGES,
@@ -8,23 +9,21 @@ import {
   type EntryType,
   type Kobo,
 } from '@ledjah/ledger';
-import { Link, useLocation, useSearch } from 'wouter';
+import { Link, Redirect, useLocation, useSearch } from 'wouter';
 import { addEntry, removeEntry } from '../book';
-import { TYPE_LABEL } from '../copy';
-import { useRateCards } from '../hooks';
+import { typeLabel } from '../copy';
+import { t } from '../i18n';
+import { useBook, useBusiness, useRateCards } from '../hooks';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { getKV, setKV } from '../db';
+import { namedDayPos } from '../pos';
 import type { StoredDay } from '../db';
-import { AmountDisplay, buzz, Icon, NumberPad, Segmented, Sheet, TopBar, TYPE_ICON, useAmount, useToast } from '../ui';
+import { AmountDisplay, buzz, Drawer, Icon, NumberPad, Segmented, Sheet, TopBar, TYPE_ICON, useAmount, useToast } from '../ui';
 
 /** What the agent picks; "move" becomes move_to_float or move_to_cash on the next screen. */
 export type Kind = 'withdrawal' | 'transfer' | 'deposit' | 'bill' | 'move' | 'expense';
-const KINDS: Array<[Kind, string]> = [
-  ['withdrawal', TYPE_LABEL.withdrawal],
-  ['transfer', TYPE_LABEL.transfer],
-  ['deposit', TYPE_LABEL.deposit],
-  ['bill', TYPE_LABEL.bill],
-  ['move', 'Move money'],
-  ['expense', TYPE_LABEL.expense],
-];
+const KINDS: Kind[] = ['withdrawal', 'transfer', 'deposit', 'bill', 'move', 'expense'];
+const kindLabel = (k: Kind) => (k === 'move' ? t('Move money') : typeLabel(k));
 
 /** Where to go after saving: back to Today, or back into closing when adding a forgotten entry. */
 function useReturnTo(): string {
@@ -32,19 +31,21 @@ function useReturnTo(): string {
   return params.get('then') === 'close' ? '/close' : '/';
 }
 
-export function EntryTypePicker() {
+export function EntryTypePicker({ stale }: { stale?: boolean }) {
   const search = useSearch();
   const back = useReturnTo();
+  // An earlier day's page is still open: close it first (adding a forgotten entry from closing is fine).
+  if (stale && back !== '/close') return <Redirect to="/close" />;
   return (
     <main className="screen">
       <TopBar close={back} />
-      <div className="intro"><h1 className="title">What happened?</h1></div>
-      <nav aria-label="Entry type" className="pad" style={{ paddingTop: 18 }}>
+      <div className="intro" style={{ paddingTop: 18 }}><h1 className="title">{t('What happened?')}</h1></div>
+      <nav aria-label={t('Entry type')} className="pad" style={{ paddingTop: 18 }}>
         <div className="card" style={{ padding: '0 14px' }}>
-          {KINDS.map(([k, label]) => (
-            <Link key={k} href={`/new/${k}${search ? `?${search}` : ''}`} className="list-item">
-              <span className="tile tile-green"><Icon name={k === 'move' ? 'move' : TYPE_ICON[k]} size={19} /></span>
-              <span className="main"><span className="name" style={{ fontSize: 16 }}>{label}</span></span>
+          {KINDS.map((k) => (
+            <Link key={k} href={`/new/${k}${search ? `?${search}` : ''}`} className="list-item big">
+              <span className="tile lg tile-green"><Icon name={k === 'move' ? 'move' : TYPE_ICON[k]} size={19} /></span>
+              <span className="main"><span className="name">{kindLabel(k)}</span></span>
               <span className="c-faint" style={{ display: 'flex' }}><Icon name="chevron" size={16} stroke={2} /></span>
             </Link>
           ))}
@@ -70,19 +71,36 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
   const toast = useToast();
   const search = useSearch();
   const returnTo = useReturnTo();
+  const business = useBusiness();
+  const lastPos = useLiveQuery(async () => (await getKV('lastPos')) ?? null, []);
+  const [picked, setPicked] = useState<string | null>(null);
 
   const type: EntryType = kind === 'move' ? direction : kind;
+  // Which POS the money moved on. Expenses are cash only.
+  const posList = namedDayPos(day, business);
+  const usesPos = type !== 'expense';
+  const params = new URLSearchParams(search);
+  const fromUrl = params.get('pos');
+  const posId = fromUrl && posList.some((p) => p.id === fromUrl) ? fromUrl : picked ?? posList[0]?.id ?? null;
+  const needsPick = usesPos && posList.length > 1 && !(fromUrl && posList.some((p) => p.id === fromUrl));
+  const withPos = (id: string | null) => { const q = new URLSearchParams(search); if (id) q.set('pos', id); else q.delete('pos'); const str = q.toString(); return `/new/${kind}${str ? `?${str}` : ''}`; };
   const takesCharge = type === 'withdrawal' || type === 'transfer' || type === 'deposit' || type === 'bill';
   const canPend = type === 'withdrawal' || type === 'transfer' || type === 'deposit';
   const tableCharge = cards && takesCharge ? chargeForEntry(cards, type, amount.kobo) : 0;
   const charge = custom ? custom.charge : tableCharge;
-  const withdrawalCard = cards?.find((c) => c.kind === 'withdrawal');
-  const chargeMethod: ChargeMethod = type === 'withdrawal' ? method ?? withdrawalCard?.defaultChargeMethod ?? 'cash' : 'cash';
+  // A withdrawal's charge can be paid in cash or added to the card swipe/transfer; it changes where the money is.
+  const asksMethod = type === 'withdrawal' && (charge ?? 0) > 0;
+  const [askMethod, setAskMethod] = useState(false);
   const needsCharge = takesCharge && amount.kobo > 0 && charge === null;
   const canSave = amount.kobo > 0 && !needsCharge && (kind !== 'expense' || note.trim().length > 0);
 
-  async function save() {
+  async function save(chosen?: ChargeMethod) {
     if (!canSave) return;
+    const m = chosen ?? method;
+    // Ask how the charge was paid right before saving, instead of guessing.
+    if (asksMethod && !m) { setAskMethod(true); return; }
+    setAskMethod(false);
+    const chargeMethod: ChargeMethod = type === 'withdrawal' ? m ?? 'cash' : 'cash';
     const id = await addEntry({
       dayId: day.id,
       type,
@@ -94,31 +112,48 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
       status: pending && canPend ? 'pending' : 'done',
       customerPhone: pending && phone.trim() ? phone.trim() : null,
       note: note.trim() || null,
+      posId: usesPos ? posId : null,
     });
+    if (usesPos && posId && posList.length > 1) void setKV('lastPos', posId);
     buzz();
-    toast({ text: pending && canPend ? 'Saved as pending' : 'Saved', undo: () => void removeEntry(id) });
+    toast({ text: pending && canPend ? t('Saved as pending') : t('Saved'), undo: () => void removeEntry(id) });
     navigate(returnTo);
   }
 
-  const title = kind === 'move' ? 'Move money' : TYPE_LABEL[type];
+  const title = kind === 'move' ? t('Move money') : typeLabel(type);
+  const backTo = `/new${(() => { const q = new URLSearchParams(search); q.delete('pos'); const str = q.toString(); return str ? `?${str}` : ''; })()}`;
+
+  if (needsPick) {
+    return (
+      <PosPicker title={title} back={backTo} day={day} list={posList} lastPos={lastPos}
+        onPick={(id) => { setPicked(id); navigate(withPos(id), { replace: true }); }} />
+    );
+  }
+
   return (
     <main className="screen">
-      <TopBar back={`/new${search ? `?${search}` : ''}`} label={title} />
+      <TopBar back={backTo} label={title} />
+
 
       {kind === 'move' && (
         <div className="pad" style={{ paddingTop: 12 }}>
-          <Segmented label="Direction" value={direction} onChange={setDirection}
-            options={[['move_to_float', 'Cash → POS'], ['move_to_cash', 'POS → cash']]} />
+          <Segmented label={t('Direction')} value={direction} onChange={setDirection}
+            options={[['move_to_float', t('Cash → POS')], ['move_to_cash', t('POS → cash')]]} />
         </div>
       )}
 
-      <div className="pad" style={{ paddingTop: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-        <AmountDisplay kobo={amount.kobo} />
+      <div className="pad" style={{ paddingTop: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        {usesPos && posList.length > 1 && (
+          <Link href={withPos(null)} replace className="pos-on">
+            <b>{t('On {pos}', { pos: posList.find((p) => p.id === posId)?.label ?? '' })}</b><span className="accent">{t('Change')}</span>
+          </Link>
+        )}
+        <AmountDisplay kobo={amount.kobo} small />
         {takesCharge && amount.kobo > 0 && (
           <button type="button" className="chip" onClick={() => setSheet(true)}>
-            {charge === null ? <span className="accent">Type the charge</span> : (
-              <>Charge <strong>{formatNaira(charge)}</strong>{type === 'withdrawal' && <> · {chargeMethod === 'swipe' ? 'on swipe' : 'cash'}</>}
-                <span className="accent">Change</span></>
+            {charge === null ? <span className="accent">{t('Type the charge')}</span> : (
+              <>{t('Charge')} <strong>{formatNaira(charge)}</strong>{type === 'withdrawal' && method && <> · {method === 'swipe' ? t('transfer/card') : t('cash')}</>}
+                <span className="accent">{t('Change')}</span></>
             )}
           </button>
         )}
@@ -133,27 +168,26 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
 
       {kind === 'expense' && (
         <div className="pad" style={{ paddingTop: 16 }}>
-          <input className="input" aria-label="What was it for?" placeholder="What was it for? e.g. Food" value={note}
+          <input className="input" aria-label={t('What was it for?')} placeholder={t('What was it for? e.g. Food')} value={note} style={{ fontSize: 15 }}
             maxLength={60} onChange={(e) => setNote(e.target.value)} />
         </div>
       )}
 
       {canPend && (
         <div className="pad" style={{ paddingTop: 16 }}>
-          <div className="pending-box" style={pending ? undefined : { background: 'var(--card)', borderColor: 'var(--border)' }}>
+          <div className={'pending-box' + (pending ? '' : ' off')}>
             <button type="button" role="switch" aria-checked={pending} className="switch" onClick={() => setPending(!pending)}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span style={{ fontSize: 15, fontWeight: 600 }}>Money hasn't come in</span>
-                <span style={{ fontSize: 13 }} className={pending ? 'c-amber' : 'c-faint'}>
-                  {pending ? "Save as pending. Don't give cash yet." : 'Turn on if the transaction is stuck.'}
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{t("Money hasn't come in")}</span>
+                <span style={{ fontSize: 12 }} className={pending ? 'c-amber' : 'c-muted'}>
+                  {pending ? t("Save as pending. Don't give cash yet.") : t('Turn on if the transaction is stuck.')}
                 </span>
               </span>
               <span className="track" aria-hidden="true" />
             </button>
             {pending && (
-              <input className="input" aria-label="Customer's phone (optional)" placeholder="Customer's phone (optional)"
-                inputMode="tel" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)}
-                style={{ borderColor: 'var(--amber-line)' }} />
+              <input className="pending-input" aria-label={t("Customer's phone (optional)")} placeholder={t("Customer's phone (optional)")}
+                inputMode="tel" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
             )}
           </div>
         </div>
@@ -161,12 +195,12 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
 
       <div className="grow" style={{ minHeight: 16 }} />
       <NumberPad onPress={amount.press} />
-      <div className="actions">
+      <div className="actions" style={{ paddingTop: 14 }}>
         {needsCharge ? (
-          <button type="button" className="btn" onClick={() => setSheet(true)}>Set the charge</button>
+          <button type="button" className="btn" onClick={() => setSheet(true)}>{t('Set the charge')}</button>
         ) : (
-          <button type="button" className={'btn' + (pending && canPend ? ' btn-amber' : '')} disabled={!canSave} onClick={save}>
-            {pending && canPend ? <><Icon name="clock" stroke={2.2} />Save as pending</> : 'Save'}
+          <button type="button" className={'btn' + (pending && canPend ? ' btn-amber' : '')} disabled={!canSave} onClick={() => void save()}>
+            {pending && canPend ? <><Icon name="clock" stroke={2.2} />{t('Save as pending')}</> : t('Save')}
           </button>
         )}
       </div>
@@ -174,9 +208,10 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
       {sheet && (
         <ChargeSheet
           amount={amount.kobo}
+          title={title}
           usual={tableCharge}
           value={charge}
-          method={type === 'withdrawal' ? chargeMethod : null}
+          method={type === 'withdrawal' ? method : null}
           onClose={() => setSheet(false)}
           onDone={(c, m) => {
             setCustom(c === tableCharge ? null : { charge: c });
@@ -185,12 +220,26 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
           }}
         />
       )}
+
+      <Drawer open={askMethod} onClose={() => setAskMethod(false)} title={t('How was the {amount} charge paid?', { amount: formatNaira(charge ?? 0) })}>
+        <div className="method-pick">
+          <button type="button" className="method-btn" onClick={() => { setMethod('cash'); void save('cash'); }}>
+            <span className="tile lg tile-green"><Icon name="cash" size={20} /></span>
+            <span className="txt"><b>{t('With cash')}</b><small>{t('The customer gave you the charge in cash.')}</small></span>
+          </button>
+          <button type="button" className="method-btn" onClick={() => { setMethod('swipe'); void save('swipe'); }}>
+            <span className="tile lg tile-green"><Icon name="card" size={20} /></span>
+            <span className="txt"><b>{t('With transfer/card')}</b><small>{t('The charge was added to the POS amount.')}</small></span>
+          </button>
+        </div>
+      </Drawer>
     </main>
   );
 }
 
 function ChargeSheet(props: {
   amount: Kobo;
+  title: string;
   usual: Kobo | null;
   value: Kobo | null;
   method: ChargeMethod | null;
@@ -203,33 +252,86 @@ function ChargeSheet(props: {
   const picks = [...new Set([...QUICK_CHARGES, ...(props.usual !== null ? [props.usual] : [])])].sort((a, b) => a - b);
 
   return (
-    <Sheet label="Charge for this entry" onClose={props.onClose}>
+    <Sheet label={t('Charge for this entry')} onClose={props.onClose}
+      peek={<><span>{props.title}</span><span>{formatNaira(props.amount)}</span></>}>
       <div className="stack" style={{ gap: 4 }}>
-        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>Charge for this {formatNaira(props.amount)}</h2>
-        <span className="small">{props.usual !== null ? `Your usual charge is ${formatNaira(props.usual)}.` : 'No usual charge above ₦100,000. Type it.'}</span>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' }}>{t('Charge for this {amount}', { amount: formatNaira(props.amount) })}</h2>
+        <span className="small" style={{ fontSize: 14 }}>{props.usual !== null ? t('Your usual charge is {amount}.', { amount: formatNaira(props.usual) }) : t('No usual charge above ₦100,000. Type it.')}</span>
       </div>
-      <div className="grid3" role="group" aria-label="Charge">
+      <div className="grid3" role="group" aria-label={t('Charge')}>
         {picks.map((p) => (
           <button key={p} type="button" className="pick" aria-pressed={!other && charge === p} onClick={() => { setOther(false); setCharge(p); }}>
-            {formatNaira(p)}{p === props.usual && <small>Usual</small>}
+            {formatNaira(p)}{p === props.usual && <small>{t('Usual')}</small>}
           </button>
         ))}
-        <button type="button" className="pick" aria-pressed={other} onClick={() => setOther(true)}>Other</button>
+        <button type="button" className="pick" aria-pressed={other} onClick={() => setOther(true)}>{t('Other')}</button>
       </div>
       {other && (
-        <input className="input" autoFocus inputMode="numeric" aria-label="Charge in naira" placeholder="Type the charge in ₦"
+        <input className="charge-input" autoFocus inputMode="numeric" aria-label={t('Charge in naira')} placeholder={t('Type the charge in ₦')}
           value={charge !== null ? String(charge / 100) : ''}
           onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, ''); setCharge(v ? naira(Number(v)) : null); }} />
       )}
       {method && (
         <div className="stack">
-          <span style={{ fontSize: 14, fontWeight: 500 }}>How was the charge paid?</span>
-          <Segmented label="How the charge was paid" value={method} onChange={setMethod}
-            options={[['cash', 'In cash'], ['swipe', 'Added to swipe']]} />
+          <span style={{ fontSize: 13, fontWeight: 500 }}>{t('How was the charge paid?')}</span>
+          <Segmented tall label={t('How was the charge paid?')} value={method} onChange={setMethod}
+            options={[['cash', t('With cash')], ['swipe', t('With transfer/card')]]} />
         </div>
       )}
-      <span className="small">Only this entry changes. Your charge table stays the same.</span>
-      <button type="button" className="btn" disabled={charge === null} onClick={() => charge !== null && props.onDone(charge, method)}>Done</button>
+      <span className="small" style={{ lineHeight: 1.5 }}>
+        {props.usual !== null ? t('Only this entry changes. Your usual charge stays {amount}.', { amount: formatNaira(props.usual) }) : t('Only this entry changes.')}
+      </span>
+      <div style={{ marginTop: 'auto' }}>
+        <button type="button" className="btn" disabled={charge === null} onClick={() => charge !== null && props.onDone(charge, method)}>{t('Done')}</button>
+      </div>
     </Sheet>
+  );
+}
+
+/** Full-screen "Which POS?": the cards come in one by one; the chosen one grows and ticks, then we move on. */
+function PosPicker(props: {
+  title: string; back: string; day: StoredDay; list: ReturnType<typeof namedDayPos>; lastPos: string | null | undefined;
+  onPick: (id: string) => void;
+}) {
+  const book = useBook(props.day.id);
+  const floats = book ? expectedFloats(props.day, book.entries) : {};
+  const [chosen, setChosen] = useState<string | null>(null);
+  const choose = (id: string) => {
+    if (chosen) return;
+    setChosen(id);
+    buzz();
+    window.setTimeout(() => props.onPick(id), 320);
+  };
+  // On a computer, 1, 2, 3… pick a POS.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const i = Number(e.key) - 1;
+      if (Number.isInteger(i) && i >= 0 && i < props.list.length) choose(props.list[i]!.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  return (
+    <main className="screen">
+      <TopBar back={props.back} label={props.title} />
+      <div className="picker">
+        <div className="picker-head">
+          <h1 className="title">{t('Which POS?')}</h1>
+          <p className="sub">{t('Pick the POS this money moved on.')}</p>
+        </div>
+        <div className="picker-list" role="radiogroup" aria-label={t('Which POS?')}>
+          {props.list.map((p, i) => (
+            <button key={p.id} type="button" role="radio" aria-checked={chosen === p.id}
+              className={'picker-card' + (chosen === p.id ? ' chosen' : chosen ? ' dim' : '')}
+              style={{ animationDelay: `${80 + i * 70}ms` }} onClick={() => choose(p.id)}>
+              <span className="picker-tile" aria-hidden="true">{p.label[0]}</span>
+              <span className="txt"><b>{p.label}</b><small>{t('{amount} on it now', { amount: formatNaira(floats[p.id] ?? p.opening) })}</small></span>
+              <span className="picker-check" aria-hidden="true"><Icon name="check" size={16} stroke={2.6} /></span>
+              {props.lastPos === p.id && !chosen && <span className="tag">{t('Last used')}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </main>
   );
 }

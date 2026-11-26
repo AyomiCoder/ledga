@@ -57,8 +57,19 @@ export interface Entry {
   customerPhone?: string | null;
   reference?: string | null;
   note?: string | null;
+  /** Which POS the money moved on. Null/unknown means the page's first POS. */
+  posId?: string | null;
   /** ISO timestamp from the phone. */
   createdAt: string;
+}
+
+/** One POS terminal/wallet on a page: its starting balance and, once closed, the counted balance. */
+export interface DayPos {
+  id: string;
+  provider: string; // moniepoint | opay | palmpay | other
+  name?: string | null; // for "other"
+  opening: Kobo;
+  closing: Kobo | null;
 }
 
 export interface Day {
@@ -67,10 +78,13 @@ export interface Day {
   /** Local calendar date, YYYY-MM-DD. */
   date: string;
   openingCash: Kobo;
+  /** Total across every POS. With several POS, `pos` has the split and this is its sum. */
   openingFloat: Kobo;
   closingCash: Kobo | null;
   closingFloat: Kobo | null;
   closedAt: string | null;
+  /** The POS on this page. Missing on older pages, which had one POS ("main"). */
+  pos?: DayPos[] | null;
 }
 
 export interface Band {

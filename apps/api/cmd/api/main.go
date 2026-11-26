@@ -28,6 +28,10 @@ func main() {
 }
 
 func run() error {
+	// A .env next to where the API runs fills in anything the environment doesn't set.
+	if err := config.LoadDotEnv(".env"); err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err

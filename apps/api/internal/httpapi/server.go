@@ -38,9 +38,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/otp", s.handleRequestOTP)
 	mux.HandleFunc("POST /v1/auth/verify", s.handleVerify)
 	mux.Handle("POST /v1/auth/logout", s.requireAuth(s.handleLogout))
+	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	mux.Handle("POST /v1/auth/password", s.requireAuth(s.handleSetPassword))
 
 	mux.Handle("GET /v1/me", s.requireAuth(s.handleMe))
 	mux.Handle("POST /v1/business", s.requireAuth(s.handleCreateBusiness))
+	mux.Handle("PATCH /v1/business", s.requireAuth(s.handleRenameBusiness))
 
 	mux.Handle("POST /v1/sync/push", s.requireAuth(s.handlePush))
 	mux.Handle("GET /v1/sync/pull", s.requireAuth(s.handlePull))

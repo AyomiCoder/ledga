@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { defaultRateCards, openPending, summarizeDay, type DaySummary, type Entry, type RateCard } from '@ledjah/ledger';
 import { bookFor, latestDay } from './book';
-import { db, getKV, type Business, type StoredDay } from './db';
+import { db, getKV, type Billing, type Business, type Session, type StoredDay } from './db';
 
 /** undefined while loading; null when there is none. */
 export function useBusiness(): Business | null | undefined {
@@ -43,4 +43,13 @@ export function useOpenPending(): Entry[] | undefined {
     ]);
     return openPending([...pending, ...linking]);
   }, []);
+}
+
+export function useSession(): Session | null | undefined {
+  return useLiveQuery(async () => (await getKV('session')) ?? null, []);
+}
+
+/** The last billing state from the server; null when not signed in or never checked. */
+export function useBilling(): Billing | null | undefined {
+  return useLiveQuery(async () => ((await getKV('session')) ? (await getKV('billing')) ?? null : null), []);
 }

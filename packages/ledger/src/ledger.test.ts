@@ -16,6 +16,7 @@ import {
   suggestCauses,
   summarizeDay,
   variance,
+  dayPos, expectedFloats, isPosBalanced, MAIN_POS, posVariance,
   type Day,
   type Entry,
 } from './index';
@@ -253,9 +254,53 @@ describe('settlementFor', () => {
 describe('pages', () => {
   it('carries over yesterday’s counted closing and numbers the next page', () => {
     const closed: Day = { ...day, closingCash: naira(91_500), closingFloat: naira(40_000), closedAt: '2026-11-23T20:00:00Z' };
-    expect(carryOver(closed)).toEqual({ cash: naira(91_500), float: naira(40_000) });
+    expect(carryOver(closed)).toEqual({ cash: naira(91_500), float: naira(40_000), floats: { main: naira(40_000) } });
     expect(carryOver(day)).toBeNull();
     expect(nextPageNo(closed)).toBe(215);
     expect(nextPageNo(null)).toBe(1);
+  });
+});
+
+describe('several POS on one page', () => {
+  const day: Day = {
+    id: 'd1', pageNo: 1, date: '2026-11-26', openingCash: naira(50_000), openingFloat: naira(150_000),
+    closingCash: null, closingFloat: null, closedAt: null,
+    pos: [
+      { id: 'mp', provider: 'moniepoint', opening: naira(100_000), closing: null },
+      { id: 'op', provider: 'opay', opening: naira(50_000), closing: null },
+    ],
+  };
+  const e = (over: Partial<Entry>): Entry => ({
+    id: Math.random().toString(36).slice(2), dayId: 'd1', type: 'withdrawal', amount: naira(10_000), charge: naira(200),
+    fee: 0, chargeMethod: 'cash', chargeCustom: false, status: 'done', createdAt: '2026-11-26T10:00:00Z', ...over,
+  });
+
+  it('splits the POS balance by terminal and keeps the total', () => {
+    const entries = [e({ posId: 'mp' }), e({ posId: 'op', type: 'transfer', amount: naira(20_000), charge: naira(300) })];
+    const floats = expectedFloats(day, entries);
+    expect(floats).toEqual({ mp: naira(110_000), op: naira(30_000) });
+    expect(summarizeDay(day, entries).expectedFloat).toBe(naira(140_000));
+  });
+
+  it('puts entries with no POS on the first one', () => {
+    expect(expectedFloats(day, [e({ posId: null })]).mp).toBe(naira(110_000));
+    expect(expectedFloats(day, [e({ posId: 'gone' })]).mp).toBe(naira(110_000));
+  });
+
+  it('works out the gap on each POS', () => {
+    const entries = [e({ posId: 'op' })];
+    const v = posVariance(day, entries, naira(40_200), { mp: naira(100_000), op: naira(59_950) });
+    expect(v).toEqual({ cash: 0, floats: { mp: 0, op: -5_000 } });
+    expect(isPosBalanced(v)).toBe(false);
+    expect(isPosBalanced(posVariance(day, entries, naira(40_200), { mp: naira(100_000), op: naira(60_000) }))).toBe(true);
+  });
+
+  it('carries each POS closing into the next page, and treats old pages as one POS', () => {
+    const closed: Day = { ...day, closingCash: naira(1), closingFloat: naira(30), closedAt: 'x',
+      pos: [{ id: 'mp', provider: 'moniepoint', opening: 0, closing: naira(10) }, { id: 'op', provider: 'opay', opening: 0, closing: naira(20) }] };
+    expect(carryOver(closed)?.floats).toEqual({ mp: naira(10), op: naira(20) });
+    const old: Day = { ...day, pos: undefined, closingCash: naira(1), closingFloat: naira(7), closedAt: 'x' };
+    expect(dayPos(old)).toHaveLength(1);
+    expect(carryOver(old)?.floats).toEqual({ [MAIN_POS]: naira(7) });
   });
 });

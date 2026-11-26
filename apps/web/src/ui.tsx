@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatNaira, parseNairaDigits, type EntryType, type Kobo } from '@ledjah/ledger';
 import { Link } from 'wouter';
+import { Drawer as Vaul } from 'vaul';
+import { t } from './i18n';
 
 /* ---------- Icons (paths from the Ledjah canvas) ---------- */
 
@@ -20,8 +22,13 @@ const ICONS = {
   gear: (<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>),
   del: (<><path d="M21 5H8l-6 7 6 7h13z" /><path d="M16 9l-5 6M11 9l5 6" /></>),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
-  phone: <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" />,
+  phone: <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />,
   note: (<><path d="M12 9v4M12 17h.01" /><circle cx="12" cy="12" r="9" /></>),
+  info: (<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>),
+  card: (<><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M3 10h18M7 15h3" /></>),
+  lock: (<><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>),
+  history: (<><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5" /><path d="M3.5 3.5v5h5" /><path d="M12 8v4.5l3 2" /></>),
+  share: (<><path d="M12 3v12" /><path d="M7.5 7.5L12 3l4.5 4.5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></>),
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -51,18 +58,25 @@ export function Logo({ size = 30 }: { size?: number }) {
   );
 }
 
+/** Logo plus the lowercase "ledjah" wordmark, as on the welcome screen. */
+export function Brand({ size = 32, text = 24 }: { size?: number; text?: number }) {
+  return (
+    <div className="brand"><Logo size={size} /><span className="wordmark" style={{ fontSize: text }}>ledjah</span></div>
+  );
+}
+
 /* ---------- Layout ---------- */
 
 export function TopBar({ back, close, label, onBack }: { back?: string; close?: string; label?: ReactNode; onBack?: () => void }) {
   const icon = close ? 'close' : 'back';
-  const aria = close ? 'Close' : 'Back';
+  const aria = close ? t('Close') : t('Back');
   const target = close ?? back;
   return (
     <header className="topbar">
       {onBack ? (
-        <button type="button" className="icon-btn" aria-label={aria} onClick={onBack}><Icon name={icon} /></button>
+        <button type="button" className="icon-btn" aria-label={aria} onClick={onBack}><Icon name={icon} stroke={2} /></button>
       ) : target ? (
-        <Link href={target} className="icon-btn" aria-label={aria}><Icon name={icon} /></Link>
+        <Link href={target} className="icon-btn" aria-label={aria}><Icon name={icon} stroke={2} /></Link>
       ) : <span />}
       {label ? <span className="topbar-label">{label}</span> : <span />}
     </header>
@@ -71,9 +85,9 @@ export function TopBar({ back, close, label, onBack }: { back?: string; close?: 
 
 export function Progress({ step, of }: { step: number; of: number }) {
   return (
-    <div className="pad" style={{ paddingTop: 14, display: 'flex', alignItems: 'center', gap: 10 }}>
-      <div className="progress" aria-hidden="true"><div style={{ width: `${(step / of) * 100}%` }} /></div>
-      <span className="small" style={{ fontSize: 12, fontWeight: 500 }}>{step} of {of}</span>
+    <div className="progress-row">
+      <div className="progress" aria-hidden="true"><div style={{ width: `${Math.round((step / of) * 100)}%` }} /></div>
+      <span>{t('{step} of {of}', { step, of })}</span>
     </div>
   );
 }
@@ -95,33 +109,51 @@ export function useAmount(initial: Kobo = 0) {
   return { digits, kobo: parseNairaDigits(digits), press, set: (k: Kobo) => setDigits(k > 0 ? String(Math.floor(k / 100)) : '') };
 }
 
-export function AmountDisplay({ kobo }: { kobo: Kobo }) {
+export function AmountDisplay({ kobo, small }: { kobo: Kobo; small?: boolean }) {
   return (
-    <div className={'amount' + (kobo ? '' : ' placeholder')} aria-live="polite">
+    <div className={'amount' + (small ? ' sm' : '') + (kobo ? '' : ' placeholder')} aria-live="polite">
       {formatNaira(kobo)}<span className="caret" aria-hidden="true" />
     </div>
   );
 }
 
 export function NumberPad({ onPress }: { onPress: (key: string) => void }) {
+  // On a computer, the keyboard's digits and Backspace work too (not while typing in a text field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) { onPress(e.key); e.preventDefault(); }
+      else if (e.key === 'Backspace') { onPress('del'); e.preventDefault(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onPress]);
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0'];
   return (
-    <div className="numpad" role="group" aria-label="Number pad">
+    <div className="numpad" role="group" aria-label={t('Number pad')}>
       {keys.map((k) => (
         <button key={k} type="button" onClick={() => onPress(k)}>{k}</button>
       ))}
-      <button type="button" aria-label="Delete last digit" onClick={() => onPress('del')}><Icon name="del" size={22} /></button>
+      <button type="button" aria-label={t('Delete last digit')} onClick={() => onPress('del')}><Icon name="del" size={22} /></button>
     </div>
   );
 }
 
 /* ---------- Choices ---------- */
 
-export function Choice(props: { checked: boolean; onSelect: () => void; title: ReactNode; desc?: ReactNode; likely?: boolean }) {
+export function Choice(props: {
+  checked: boolean; onSelect: () => void; title: ReactNode; desc?: ReactNode; likely?: boolean; tag?: string; lead?: ReactNode;
+  /** Tick boxes (pick several) instead of a radio. */
+  multi?: boolean;
+}) {
+  const tag = props.tag ?? (props.likely ? t('Likely') : undefined);
   return (
-    <button type="button" role="radio" aria-checked={props.checked} className="choice" onClick={props.onSelect}>
+    <button type="button" role={props.multi ? 'checkbox' : 'radio'} aria-checked={props.checked} className="choice" onClick={props.onSelect}>
+      {props.lead}
       <span className="txt">
-        <span className="head">{props.title}{props.likely && <span className="tag">Likely</span>}</span>
+        <span className="head">{props.title}{tag && <span className="tag">{tag}</span>}</span>
         {props.desc && <span className="desc">{props.desc}</span>}
       </span>
       <span className="dot" />
@@ -129,9 +161,9 @@ export function Choice(props: { checked: boolean; onSelect: () => void; title: R
   );
 }
 
-export function Segmented<T extends string>(props: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>(props: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string; tall?: boolean }) {
   return (
-    <div className="seg" role="group" aria-label={props.label}>
+    <div className={'seg' + (props.tall ? ' tall' : '')} role="group" aria-label={props.label}>
       {props.options.map(([v, text]) => (
         <button key={v} type="button" aria-pressed={props.value === v} onClick={() => props.onChange(v)}>{text}</button>
       ))}
@@ -139,14 +171,15 @@ export function Segmented<T extends string>(props: { value: T; options: Array<[T
   );
 }
 
-export function Sheet({ onClose, children, label }: { onClose: () => void; children: ReactNode; label: string }) {
+export function Sheet({ onClose, children, label, peek }: { onClose: () => void; children: ReactNode; label: string; peek?: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
+    <div className={'sheet-backdrop' + (peek ? ' solid' : '')} onClick={onClose}>
+      {peek && <div className="sheet-peek" aria-hidden="true">{peek}</div>}
       <section className="sheet" role="dialog" aria-label={label} onClick={(e) => e.stopPropagation()}>
         <span className="grabber" aria-hidden="true" />
         {children}
@@ -175,7 +208,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <div className="toast" role="status">
           {msg.text}
           {msg.undo && (
-            <button type="button" onClick={() => { msg.undo!(); setMsg(null); }}>Undo</button>
+            <button type="button" onClick={() => { msg.undo!(); setMsg(null); }}>{t('Undo')}</button>
           )}
         </div>
       )}
@@ -188,4 +221,42 @@ export const useToast = () => useContext(ToastCtx);
 /** A short buzz on save, where the phone supports it. */
 export function buzz() {
   try { navigator.vibrate?.(30); } catch { /* not supported */ }
+}
+
+/* ---------- Drawer: a swipeable bottom drawer on phones (vaul), a centred dialog on computers ---------- */
+
+export function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setMatch(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, [query]);
+  return match;
+}
+
+export function Drawer(props: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const desktop = useMediaQuery('(min-width: 900px)');
+  if (desktop) {
+    if (!props.open) return null;
+    return (
+      <Sheet label={props.title} onClose={props.onClose}>
+        <h2 className="drawer-title">{props.title}</h2>
+        {props.children}
+      </Sheet>
+    );
+  }
+  return (
+    <Vaul.Root open={props.open} onOpenChange={(o) => { if (!o) props.onClose(); }}>
+      <Vaul.Portal>
+        <Vaul.Overlay className="drawer-overlay" />
+        <Vaul.Content className="drawer" aria-describedby={undefined}>
+          <span className="grabber" aria-hidden="true" />
+          <Vaul.Title className="drawer-title">{props.title}</Vaul.Title>
+          <div className="drawer-body">{props.children}</div>
+        </Vaul.Content>
+      </Vaul.Portal>
+    </Vaul.Root>
+  );
 }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ledjah: the book for Nigerian POS agents</title>
+    <meta name="description" content="Ledjah replaces the notebook at your POS stand. Write each transaction in seconds, close your day in a minute, and catch missing money before it becomes a loss." />
+    <meta name="theme-color" content="#F6F7F3" />
+    <meta property="og:title" content="Ledjah: know where every naira went." />
+    <meta property="og:description" content="The book for Nigerian POS agents. Free for 7 days, then ₦50 a coin for each day you use it." />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" />
+    <script>
+      // Motion is opt-in: only people without "reduce motion" get the hidden-then-revealed states.
+      try { if (matchMedia('(prefers-reduced-motion: no-preference)').matches) document.documentElement.classList.add('motion'); } catch (e) {}
+      // Hold the hero's entrance until the loader fades (removed in src/splash.ts).
+      document.documentElement.classList.add('loading');
+    </script>
+    <!-- Full-page loader: shows before any JS runs, removed by the app once it's ready. -->
+    <style>
+      #splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #F6F7F3; transition: opacity .45s ease, visibility .45s; }
+      #splash.done { opacity: 0; visibility: hidden; }
+      #splash.done .sp-mark { transform: scale(1.08); transition: transform .45s ease; }
+      #splash .sp-mark { width: 76px; height: 76px; }
+      #splash .sp-box { transform-origin: 32px 32px; animation: sp-box .6s cubic-bezier(.3,1.5,.5,1) both; }
+      #splash .sp-l { stroke-dasharray: 60; stroke-dashoffset: 60; animation: sp-draw .55s .35s cubic-bezier(.6,0,.2,1) forwards; }
+      #splash .sp-dot { transform-origin: 44px 45px; animation: sp-dot .5s .8s cubic-bezier(.3,1.8,.5,1) both, sp-pulse 1.4s 1.5s ease-in-out infinite; }
+      #splash .sp-word { font: 700 26px Geist, system-ui, -apple-system, sans-serif; letter-spacing: -.045em; color: #0F1A14; animation: sp-up .5s 1s ease both; }
+      #splash .sp-bar { width: 56px; height: 3px; border-radius: 3px; background: #E6E8E1; overflow: hidden; animation: sp-up .4s 1.2s ease both; }
+      #splash .sp-bar::after { content: ''; display: block; width: 40%; height: 100%; border-radius: 3px; background: #0F6B43; animation: sp-bar 1s 1.3s ease-in-out infinite; }
+      @keyframes sp-box { from { transform: scale(.4) rotate(-12deg); opacity: 0; } to { transform: none; opacity: 1; } }
+      @keyframes sp-draw { to { stroke-dashoffset: 0; } }
+      @keyframes sp-dot { from { transform: translateY(-26px) scale(.2); opacity: 0; } to { transform: none; opacity: 1; } }
+      @keyframes sp-pulse { 0%, 100% { transform: none; } 50% { transform: scale(1.35); } }
+      @keyframes sp-up { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+      @keyframes sp-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { #splash *, #splash *::after { animation: none !important; stroke-dashoffset: 0 !important; } }
+    </style>
+  </head>
+  <body>
+    <div id="splash" role="status" aria-label="Loading Ledjah">
+      <svg class="sp-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <rect class="sp-box" width="64" height="64" rx="17" fill="#0F1A14" />
+        <path class="sp-l" d="M22 16v29l22-17" fill="none" stroke="#E2F36B" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+        <circle class="sp-dot" cx="44" cy="45" r="4.5" fill="#FFFFFF" />
+      </svg>
+      <span class="sp-word">ledjah</span>
+      <span class="sp-bar"></span>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

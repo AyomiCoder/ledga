@@ -1,5 +1,6 @@
 import {
   carryOver,
+  dayPos,
   defaultRateCards,
   nextPageNo,
   settlementFor,
@@ -8,7 +9,9 @@ import {
   type Kobo,
   type RateCard,
 } from '@ledjah/ledger';
-import { db, getKV, setKV, type Business, type StoredDay, type StoredEntry } from './db';
+import { db, deleteKV, getKV, setKV, type Business, type StoredDay, type StoredEntry } from './db';
+import { isInFlight } from './sync';
+import { openingPos, posAccounts } from './pos';
 
 /** UUID v4. crypto.randomUUID only exists on https/localhost, so fall back for LAN testing. */
 export function newId(): string {
@@ -46,7 +49,10 @@ export async function saveRateCards(cards: RateCard[]): Promise<void> {
   await setKV('rateCards', { cards, updatedAt: now(), synced: 0 });
 }
 
-export async function startDay(opening: { cash: Kobo; float: Kobo }): Promise<StoredDay> {
+/** Opens a new page with the cash at hand and each POS's balance (by POS id). */
+export async function startDay(opening: { cash: Kobo; floats: Record<string, Kobo> }): Promise<StoredDay> {
+  const accounts = posAccounts(await getKV('business'));
+  const pos = openingPos(accounts, opening.floats);
   return db.transaction('rw', db.days, async () => {
     const prev = await latestDay();
     if (prev && !prev.closedAt) return prev; // one open page at a time
@@ -55,7 +61,8 @@ export async function startDay(opening: { cash: Kobo; float: Kobo }): Promise<St
       pageNo: nextPageNo(prev ?? null),
       date: localDate(),
       openingCash: opening.cash,
-      openingFloat: opening.float,
+      openingFloat: pos.reduce((sum, p) => sum + p.opening, 0),
+      pos,
       closingCash: null,
       closingFloat: null,
       closedAt: null,
@@ -64,23 +71,32 @@ export async function startDay(opening: { cash: Kobo; float: Kobo }): Promise<St
     };
     await db.days.add(day);
     return day;
+  }).then(async (day) => {
+    await deleteKV('newPosBalances'); // used up by this page
+    return day;
   });
 }
 
 /** What the Start Day screen offers: yesterday's counted closing, or nothing on the first day. */
-export async function suggestedOpening(): Promise<{ cash: Kobo; float: Kobo } | null> {
-  return carryOver((await latestDay()) ?? null);
+/** Yesterday's counted closing, per POS. A POS added since then starts at ₦0. */
+export async function suggestedOpening(): Promise<{ cash: Kobo; floats: Record<string, Kobo> } | null> {
+  const prev = carryOver((await latestDay()) ?? null);
+  if (!prev) return null;
+  const added = (await getKV('newPosBalances')) ?? {};
+  const floats: Record<string, Kobo> = {};
+  for (const a of posAccounts(await getKV('business'))) floats[a.id] = prev.floats[a.id] ?? added[a.id] ?? 0;
+  return { cash: prev.cash, floats };
 }
 
 export async function completeSetup(input: {
   business: Business;
   cards: RateCard[];
   openingCash: Kobo;
-  openingFloat: Kobo;
+  openingFloats: Record<string, Kobo>;
 }): Promise<void> {
   await setKV('business', input.business);
   await saveRateCards(input.cards);
-  await startDay({ cash: input.openingCash, float: input.openingFloat });
+  await startDay({ cash: input.openingCash, floats: input.openingFloats });
 }
 
 export type NewEntry = Omit<Entry, 'id' | 'createdAt' | 'dayId'> & { dayId: string };
@@ -93,13 +109,13 @@ export async function addEntry(input: NewEntry): Promise<string> {
 
 /**
  * Undo or delete. An entry the server has not seen is simply removed;
- * one it has seen gets a 'voids' marker, because entries are append-only.
+ * one it has seen (or is being sent right now) gets a 'voids' marker, because entries are append-only.
  */
 export async function removeEntry(id: string): Promise<void> {
   await db.transaction('rw', db.entries, async () => {
     const e = await db.entries.get(id);
     if (!e) return;
-    if (!e.synced) {
+    if (!e.synced && !isInFlight(id)) {
       await db.entries.delete(id);
       return;
     }
@@ -164,6 +180,8 @@ export async function accountForGap(input: {
   gap: Kobo;
   reason: AdjustmentReason;
   linkId?: string;
+  /** For a POS gap: which POS. */
+  posId?: string;
 }): Promise<void> {
   await addEntry({
     dayId: input.dayId,
@@ -178,16 +196,62 @@ export async function accountForGap(input: {
     cashDelta: input.side === 'cash' ? input.gap : 0,
     floatDelta: input.side === 'float' ? input.gap : 0,
     linkId: input.linkId ?? null,
+    posId: input.side === 'float' ? input.posId ?? null : null,
   });
 }
 
 /** Signs the page. Edits after this are new entries on a later page. */
-export async function closeDay(dayId: string, actual: { cash: Kobo; float: Kobo }): Promise<void> {
+export async function closeDay(dayId: string, actual: { cash: Kobo; floats: Record<string, Kobo> }): Promise<void> {
+  const day = await db.days.get(dayId);
+  if (!day) return;
+  const pos = dayPos(day).map((p) => ({ ...p, closing: actual.floats[p.id] ?? 0 }));
   await db.days.update(dayId, {
     closingCash: actual.cash,
-    closingFloat: actual.float,
+    closingFloat: pos.reduce((sum, p) => sum + (p.closing ?? 0), 0),
+    pos,
     closedAt: now(),
     updatedAt: now(),
     synced: 0,
+  });
+}
+
+/** Adds a POS to the agent's list. If a page is open, it joins that page with its current balance. */
+export async function addPos(account: { id: string; provider: Business['provider']; name?: string }, balance: Kobo): Promise<void> {
+  await db.transaction('rw', db.kv, db.days, async () => {
+    const business = await getKV('business');
+    if (!business) return;
+    const accounts = posAccounts(business);
+    if (accounts.some((a) => a.id === account.id)) return;
+    await setKV('business', { ...business, pos: [...accounts, account] });
+    const open = await openDay();
+    if (open) {
+      const pos = [...dayPos(open), { id: account.id, provider: account.provider, name: account.name ?? null, opening: balance, closing: null }];
+      await db.days.update(open.id, { pos, openingFloat: open.openingFloat + balance, updatedAt: now(), synced: 0 });
+    } else {
+      // No page open: keep the balance for when the next page starts.
+      await setKV('newPosBalances', { ...((await getKV('newPosBalances')) ?? {}), [account.id]: balance });
+    }
+  });
+}
+
+/** Removes a POS that has never been used in an entry. */
+export async function removePos(id: string): Promise<boolean> {
+  return db.transaction('rw', db.kv, db.days, db.entries, async () => {
+    const business = await getKV('business');
+    const accounts = posAccounts(business);
+    if (!business || accounts.length < 2) return false;
+    const used = await db.entries.filter((e) => e.posId === id).count();
+    if (used > 0) return false;
+    await setKV('business', { ...business, pos: accounts.filter((a) => a.id !== id) });
+    const open = await openDay();
+    if (open) {
+      const gone = dayPos(open).find((p) => p.id === id);
+      if (gone) {
+        await db.days.update(open.id, {
+          pos: dayPos(open).filter((p) => p.id !== id), openingFloat: open.openingFloat - gone.opening, updatedAt: now(), synced: 0,
+        });
+      }
+    }
+    return true;
   });
 }

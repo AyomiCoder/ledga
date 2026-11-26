@@ -1,4 +1,4 @@
-import type { Day, Effect, Entry, Kobo } from './types';
+import type { Day, DayPos, Effect, Entry, Kobo } from './types';
 
 const NONE: Effect = { cash: 0, float: 0, profit: 0 };
 
@@ -164,9 +164,59 @@ export function settlementFor(pending: Entry, allEntries: Entry[]): Array<Omit<E
 }
 
 /** Opening balances for a new page: yesterday's counted closing amounts, if it was closed. */
-export function carryOver(previous: Day | null): { cash: Kobo; float: Kobo } | null {
+export function carryOver(previous: Day | null): { cash: Kobo; float: Kobo; floats: Record<string, Kobo> } | null {
   if (!previous || previous.closingCash === null || previous.closingFloat === null) return null;
-  return { cash: previous.closingCash, float: previous.closingFloat };
+  const floats: Record<string, Kobo> = {};
+  for (const p of dayPos(previous)) floats[p.id] = p.closing ?? 0;
+  return { cash: previous.closingCash, float: previous.closingFloat, floats };
+}
+
+/* ---------- Several POS on one page ---------- */
+
+/** The id older, single-POS pages use. */
+export const MAIN_POS = 'main';
+
+/** The page's POS, oldest first. Pages from before several POS existed get one "main" POS. */
+export function dayPos(day: Day): DayPos[] {
+  if (day.pos && day.pos.length) return day.pos;
+  return [{ id: MAIN_POS, provider: 'other', name: null, opening: day.openingFloat, closing: day.closingFloat }];
+}
+
+/** Which of the page's POS an entry belongs to (its own, or the first one). */
+export function posOf(day: Day, e: Entry): string {
+  const list = dayPos(day);
+  return e.posId && list.some((p) => p.id === e.posId) ? e.posId : list[0]!.id;
+}
+
+/** Expected balance on each POS: its opening plus every live entry's POS effect on it. */
+export function expectedFloats(day: Day, allEntries: Entry[]): Record<string, Kobo> {
+  const out: Record<string, Kobo> = {};
+  for (const p of dayPos(day)) out[p.id] = p.opening;
+  for (const e of liveEntries(allEntries)) {
+    if (e.dayId !== day.id) continue;
+    const id = posOf(day, e);
+    out[id] = (out[id] ?? 0) + effectOf(e).float;
+  }
+  return out;
+}
+
+export interface PosVariance {
+  /** actual − expected cash. */
+  cash: Kobo;
+  /** actual − expected, per POS id. */
+  floats: Record<string, Kobo>;
+}
+
+export function posVariance(day: Day, allEntries: Entry[], actualCash: Kobo, actualFloats: Record<string, Kobo>): PosVariance {
+  const summary = summarizeDay(day, allEntries);
+  const expected = expectedFloats(day, allEntries);
+  const floats: Record<string, Kobo> = {};
+  for (const id of Object.keys(expected)) floats[id] = (actualFloats[id] ?? 0) - expected[id]!;
+  return { cash: actualCash - summary.expectedCash, floats };
+}
+
+export function isPosBalanced(v: PosVariance): boolean {
+  return v.cash === 0 && Object.values(v.floats).every((g) => g === 0);
 }
 
 export function nextPageNo(previous: Day | null): number {

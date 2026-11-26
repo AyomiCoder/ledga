@@ -1,3 +1,9 @@
+# Settings come from .env (copy .env.example). The API also reads .env itself on startup.
+ifneq (,$(wildcard .env))
+include .env
+export $(shell sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env)
+endif
+
 DATABASE_URL ?= postgres://ledjah:ledjah@localhost:5433/ledjah?sslmode=disable
 TEST_DATABASE_URL ?= $(DATABASE_URL)
 COMPOSE := docker compose -f ../../docker-compose.yml
@@ -8,7 +14,7 @@ db:
 	$(COMPOSE) up -d --wait db
 
 run: db
-	DATABASE_URL='$(DATABASE_URL)' go run ./cmd/api
+	go run ./cmd/api
 
 test:
 	go test ./...

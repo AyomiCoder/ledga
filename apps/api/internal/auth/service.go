@@ -53,10 +53,11 @@ func (s *Service) now() time.Time {
 }
 
 // RequestOTP creates and sends a code for an already-normalised phone.
-func (s *Service) RequestOTP(ctx context.Context, phone string) error {
+// In dev it also returns the code, so it can be shown without an SMS provider; in prod devCode is always "".
+func (s *Service) RequestOTP(ctx context.Context, phone string) (devCode string, err error) {
 	code, err := GenerateCode()
 	if err != nil {
-		return err
+		return "", err
 	}
 	now := s.now()
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
@@ -79,17 +80,18 @@ func (s *Service) RequestOTP(ctx context.Context, phone string) error {
 		return err
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if s.Dev {
 		s.Log.InfoContext(ctx, "dev otp code", "phone", phone, "code", code)
+		devCode = code
 	}
 	msg := fmt.Sprintf("Your Ledjah code is %s. It expires in 5 minutes. Do not share it.", code)
 	if err := s.SMS.Send(ctx, phone, msg); err != nil {
 		s.Log.ErrorContext(ctx, "sms send failed", "phone", phone, "err", err)
-		return ErrSMSFailed
+		return "", ErrSMSFailed
 	}
-	return nil
+	return devCode, nil
 }
 
 // Verify checks the latest code for phone. On success it upserts the user

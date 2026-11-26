@@ -23,10 +23,24 @@ type Day struct {
 	ClosingFloatKobo *int64     `json:"closing_float_kobo"`
 	ClosedAt         *time.Time `json:"closed_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+	// Pos lists the page's POS (several per stand). Empty on single-POS pages.
+	Pos []DayPos `json:"pos"`
 	// Pull-only fields.
 	OutletID  string `json:"outlet_id,omitempty"`
 	ServerSeq int64  `json:"server_seq,omitempty"`
 }
+
+// DayPos is one POS on a page. Opening/closing amounts must add up to the day's float totals.
+type DayPos struct {
+	ID          string  `json:"id"`
+	Provider    string  `json:"provider"`
+	Name        *string `json:"name"`
+	OpeningKobo int64   `json:"opening_kobo"`
+	ClosingKobo *int64  `json:"closing_kobo"`
+}
+
+// MaxPos is the most POS one page can list.
+const MaxPos = 10
 
 // Entry is one append-only ledger line.
 type Entry struct {
@@ -47,6 +61,7 @@ type Entry struct {
 	CustomerPhone    *string   `json:"customer_phone"`
 	Reference        *string   `json:"reference"`
 	Note             *string   `json:"note"`
+	PosID            *string   `json:"pos_id"`
 	CreatedAt        time.Time `json:"created_at"`
 	// Pull-only fields.
 	OutletID   string     `json:"outlet_id,omitempty"`
@@ -160,7 +175,47 @@ func ValidateDay(d *Day) (time.Time, *Rejection) {
 	case d.UpdatedAt.IsZero():
 		return date, reject(id, CodeInvalidDay, "updated_at is required")
 	}
+	if rej := validateDayPos(d); rej != nil {
+		return date, rej
+	}
 	return date, nil
+}
+
+func validateDayPos(d *Day) *Rejection {
+	if len(d.Pos) == 0 {
+		d.Pos = nil
+		return nil
+	}
+	if len(d.Pos) > MaxPos {
+		return reject(d.ID, CodeInvalidDay, "at most %d pos per day", MaxPos)
+	}
+	seen := map[string]bool{}
+	var opening, closing int64
+	allClosed := true
+	for _, p := range d.Pos {
+		switch {
+		case p.ID == "" || len(p.ID) > 64 || seen[p.ID]:
+			return reject(d.ID, CodeInvalidDay, "each pos needs a unique id (max 64 chars)")
+		case p.Provider == "" || len(p.Provider) > 20 || tooLong(p.Name, 60):
+			return reject(d.ID, CodeInvalidDay, "pos provider (max 20) and name (max 60) are invalid")
+		case p.OpeningKobo < 0 || (p.ClosingKobo != nil && *p.ClosingKobo < 0):
+			return reject(d.ID, CodeInvalidDay, "pos amounts must be >= 0")
+		}
+		seen[p.ID] = true
+		opening += p.OpeningKobo
+		if p.ClosingKobo == nil {
+			allClosed = false
+		} else {
+			closing += *p.ClosingKobo
+		}
+	}
+	if opening != d.OpeningFloatKobo {
+		return reject(d.ID, CodeInvalidDay, "pos openings must add up to opening_float_kobo")
+	}
+	if allClosed && d.ClosingFloatKobo != nil && closing != *d.ClosingFloatKobo {
+		return reject(d.ID, CodeInvalidDay, "pos closings must add up to closing_float_kobo")
+	}
+	return nil
 }
 
 // ValidateEntry checks and normalises a pushed entry. It does not touch the
@@ -174,12 +229,14 @@ func ValidateEntry(e *Entry) *Rejection {
 	if e.DayID, err = canonicalUUID(e.DayID); err != nil {
 		return reject(id, CodeInvalidEntry, "day_id must be a uuid")
 	}
-	for _, p := range []**string{&e.ChargeMethod, &e.LinkKind, &e.LinkID, &e.AdjustmentReason, &e.CustomerPhone, &e.Reference, &e.Note} {
+	for _, p := range []**string{&e.ChargeMethod, &e.LinkKind, &e.LinkID, &e.AdjustmentReason, &e.CustomerPhone, &e.Reference, &e.Note, &e.PosID} {
 		blankToNil(p)
 	}
 	switch {
 	case !EntryTypes[e.Type]:
 		return reject(id, CodeInvalidEntry, "unknown type %q", e.Type)
+	case tooLong(e.PosID, 64):
+		return reject(id, CodeInvalidEntry, "pos_id is too long (max 64)")
 	case !EntryStatuses[e.Status]:
 		return reject(id, CodeInvalidEntry, "status must be done or pending")
 	case e.AmountKobo < 0 || e.ChargeKobo < 0 || e.FeeKobo < 0:

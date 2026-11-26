@@ -3,9 +3,16 @@
   "private": true,
   "packageManager": "pnpm@10.18.0",
   "scripts": {
+    "dev": "concurrently -k -n api,web,site -c green,cyan,magenta \"pnpm dev:api\" \"pnpm dev:web\" \"pnpm dev:site\"",
+    "dev:api": "make -C apps/api run",
     "dev:web": "pnpm --filter @ledjah/web dev",
     "build:web": "pnpm --filter @ledjah/web build",
+    "dev:site": "pnpm --filter @ledjah/site dev",
+    "build:site": "pnpm --filter @ledjah/site build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
   }
 }

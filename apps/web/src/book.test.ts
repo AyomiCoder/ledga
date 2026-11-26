@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { defaultRateCards, naira, openPending, summarizeDay } from '@ledjah/ledger';
+import { defaultRateCards, expectedFloats, naira, openPending, summarizeDay } from '@ledjah/ledger';
 import { db } from './db';
 import {
   accountForGap,
@@ -13,6 +13,8 @@ import {
   settlePending,
   startDay,
   suggestedOpening,
+  addPos,
+  removePos,
   type NewEntry,
 } from './book';
 
@@ -23,7 +25,7 @@ async function setup() {
     business: { name: 'Chinedu POS', provider: 'moniepoint' },
     cards: defaultRateCards(),
     openingCash: naira(50_000),
-    openingFloat: naira(100_000),
+    openingFloats: { main: naira(100_000) },
   });
   return (await openDay())!;
 }
@@ -70,9 +72,9 @@ describe('book', () => {
     // Agent paid out anyway; at closing they say "A transaction is pending".
     await accountForGap({ dayId: d1.id, side: 'cash', gap: -naira(5_850), reason: 'pending_cash', linkId: p });
     const s1 = await summary(d1.id);
-    await closeDay(d1.id, { cash: s1.expectedCash, float: s1.expectedFloat });
+    await closeDay(d1.id, { cash: s1.expectedCash, floats: { main: s1.expectedFloat } });
 
-    expect(await suggestedOpening()).toEqual({ cash: naira(44_150), float: naira(100_000) });
+    expect(await suggestedOpening()).toEqual({ cash: naira(44_150), floats: { main: naira(100_000) } });
     const d2 = await startDay((await suggestedOpening())!);
     expect(d2.pageNo).toBe(2);
 
@@ -94,7 +96,41 @@ describe('book', () => {
 
   it('allows only one open page', async () => {
     const day = await setup();
-    const again = await startDay({ cash: 0, float: 0 });
+    const again = await startDay({ cash: 0, floats: {} });
     expect(again.id).toBe(day.id);
+  });
+
+  it('keeps each POS separate and adds a POS mid-day', async () => {
+    await completeSetup({
+      business: { name: 'Two POS', provider: 'moniepoint', pos: [{ id: 'moniepoint', provider: 'moniepoint' }, { id: 'opay', provider: 'opay' }] },
+      cards: defaultRateCards(),
+      openingCash: naira(50_000),
+      openingFloats: { moniepoint: naira(100_000), opay: naira(40_000) },
+    });
+    const day = (await openDay())!;
+    expect(day.openingFloat).toBe(naira(140_000));
+    await addEntry({ ...base, dayId: day.id, type: 'withdrawal', amount: naira(10_000), charge: naira(200), posId: 'opay' });
+    const book = await bookFor(day.id);
+    expect(expectedFloats((await db.days.get(day.id))!, book)).toEqual({ moniepoint: naira(100_000), opay: naira(50_000) });
+
+    await addPos({ id: 'palmpay', provider: 'palmpay' }, naira(5_000));
+    const after = (await db.days.get(day.id))!;
+    expect(after.pos?.map((p) => p.id)).toEqual(['moniepoint', 'opay', 'palmpay']);
+    expect(after.openingFloat).toBe(naira(145_000));
+    expect(await removePos('opay')).toBe(false); // used in an entry
+    expect(await removePos('palmpay')).toBe(true);
+
+    await closeDay(day.id, { cash: naira(40_200), floats: { moniepoint: naira(100_000), opay: naira(50_000) } });
+    expect(await suggestedOpening()).toEqual({ cash: naira(40_200), floats: { moniepoint: naira(100_000), opay: naira(50_000) } });
+  });
+
+  it('keeps the balance of a POS added between pages for the next page', async () => {
+    const day = await setup();
+    await closeDay(day.id, { cash: naira(50_000), floats: { main: naira(100_000) } });
+    await addPos({ id: 'opay', provider: 'opay' }, naira(25_000));
+    expect(await suggestedOpening()).toEqual({ cash: naira(50_000), floats: { main: naira(100_000), opay: naira(25_000) } });
+    const next = await startDay((await suggestedOpening())!);
+    expect(next.pos?.find((p) => p.id === 'opay')?.opening).toBe(naira(25_000));
+    expect(next.openingFloat).toBe(naira(125_000));
   });
 });

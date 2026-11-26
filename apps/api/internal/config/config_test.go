@@ -9,7 +9,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 8080 || c.Env != "dev" || c.CORSOrigin != "http://localhost:5173" || c.PaymentWebhookSecret == "" {
+	if c.Port != 8080 || c.Env != "dev" || c.CORSOrigin != "http://localhost:5180" || c.PaymentWebhookSecret == "" {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if _, err := load(env(map[string]string{})); err == nil {

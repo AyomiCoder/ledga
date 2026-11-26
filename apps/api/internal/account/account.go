@@ -138,3 +138,22 @@ func CreateBusiness(ctx context.Context, db *pgxpool.Pool, userID string, n NewB
 	})
 	return b, o, err
 }
+
+// CleanName trims a business name and checks its length (1–120 characters).
+func CleanName(name string) (string, error) {
+	n := strings.TrimSpace(name)
+	if n == "" || len(n) > 120 {
+		return "", errors.New("name is required (max 120 characters)")
+	}
+	return n, nil
+}
+
+// Rename changes a business's display name.
+func Rename(ctx context.Context, db *pgxpool.Pool, businessID, name string) (Business, error) {
+	n, err := CleanName(name)
+	if err != nil {
+		return Business{}, err
+	}
+	return scanBusiness(db.QueryRow(ctx,
+		`UPDATE businesses SET name = $2 WHERE id = $1 RETURNING `+businessCols, businessID, n))
+}
