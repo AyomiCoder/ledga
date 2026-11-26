@@ -10,11 +10,11 @@ import { namedDayPos, posAccounts, posName } from '../pos';
 import type { Billing, StoredDay } from '../db';
 import { AmountDisplay, Brand, Icon, Logo, NumberPad, TYPE_ICON, TopBar, useAmount } from '../ui';
 
-/** "23 coins left" (1 coin = 1 working day), "5 free days left" in the free week, or "Buy coins" once they run out. */
+/** "23 coins left" (1 coin = 1 working day), "5 free days left" in the free trial, or "Buy coins" once they run out. */
 export function daysLeftLabel(b: Billing, now = new Date()): string {
   if (b.inTrial) {
     const free = Math.max(calendarDaysBetween(now, new Date(b.trialEndsAt)), 1);
-    // Bought days start once the free week ends, so count both.
+    // Bought days start once the free trial ends, so count both.
     if (b.daysRemaining > 0) return t('{n} free days + {c} coins', { n: free, c: b.daysRemaining });
     return free === 1 ? t('1 free day left') : t('{n} free days left', { n: free });
   }
@@ -151,9 +151,9 @@ export function CoinChip({ billing, up }: { billing: Billing; up?: boolean }) {
       </button>
       {open && (
         <div className={'popover' + (up ? ' up' : '')} role="dialog" aria-label={daysLeftLabel(billing)}>
-          <b>{billing.inTrial ? t('Free week') : t('Your coins')}</b>
+          <b>{billing.inTrial ? t('Free trial') : t('Your coins')}</b>
           {billing.inTrial ? (
-            <p>{free === 1 ? t('1 free day left in your first week.') : t('{n} free days left in your first week.', { n: free })}
+            <p>{free === 1 ? t('1 free day left in your free trial.') : t('{n} free days left in your free trial.', { n: free })}
               {billing.daysRemaining > 0 && <> {t('You also have {c} coins for after.', { c: billing.daysRemaining })}</>}</p>
           ) : (
             <p>{billing.daysRemaining === 1 ? t('1 coin left.') : t('{n} coins left.', { n: billing.daysRemaining })} {t('1 coin covers one day you write entries.')}</p>

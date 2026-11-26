@@ -94,7 +94,10 @@ describe('balance rules (PRD table)', () => {
   it.each([
     ['withdrawal, charge in cash', entry({ type: 'withdrawal', amount: a, charge: c, fee: f }), -a + c, a - f, c - f],
     ['withdrawal, charge on swipe', entry({ type: 'withdrawal', amount: a, charge: c, fee: f, chargeMethod: 'swipe' }), -a, a + c - f, c - f],
-    ['transfer', entry({ type: 'transfer', amount: a, charge: c, fee: f }), a + c, -a - f, c - f],
+    ['transfer, all in cash', entry({ type: 'transfer', amount: a, charge: c, fee: f }), a + c, -a - f, c - f],
+    ['transfer, all by transfer/card', entry({ type: 'transfer', amount: a, charge: c, fee: f, paidWith: 'swipe', chargeMethod: 'swipe' }), 0, c - f, c - f],
+    ['transfer, money in cash, charge by transfer', entry({ type: 'transfer', amount: a, charge: c, fee: f, paidWith: 'cash', chargeMethod: 'swipe' }), a, -a + c - f, c - f],
+    ['transfer, money by card, charge in cash', entry({ type: 'transfer', amount: a, charge: c, fee: f, paidWith: 'swipe', chargeMethod: 'cash' }), c, -f, c - f],
     ['deposit', entry({ type: 'deposit', amount: a, charge: c, fee: f }), a + c, -a - f, c - f],
     ['bill', entry({ type: 'bill', amount: a, charge: c }), a + c, -a, c],
     ['cash to POS', entry({ type: 'move_to_float', amount: a, fee: f }), -a, a - f, -f],

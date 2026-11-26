@@ -293,7 +293,7 @@ function Welcome({ onStart, onLogin }: { onStart: () => void; onLogin: () => voi
         </div>
         <div className="stack desk-only" style={{ gap: 8 }}>
           <h1 className="title-xl">{t('Set up your book')}</h1>
-          <p className="sub">{t('It takes two minutes with your phone number. Free for 7 days.')}</p>
+          <p className="sub">{t('It takes two minutes with your phone number. Free for 14 days.')}</p>
         </div>
         <div className="phone-only"><BookCard /></div>
       </div>

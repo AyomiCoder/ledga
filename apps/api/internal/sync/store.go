@@ -221,12 +221,12 @@ func pushEntry(ctx context.Context, tx pgx.Tx, sc Scope, e *Entry, dayDates map[
 	_, err = tx.Exec(ctx, `
 		INSERT INTO entries (id, outlet_id, day_id, user_id, type, amount_kobo, charge_kobo, fee_kobo,
 			charge_method, charge_custom, status, link_kind, link_id, adjustment_reason,
-			cash_delta_kobo, float_delta_kobo, customer_phone, reference, note, created_at, received_at, pos_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+			cash_delta_kobo, float_delta_kobo, customer_phone, reference, note, created_at, received_at, pos_id, paid_with)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		ON CONFLICT (id) DO NOTHING`,
 		e.ID, sc.OutletID, e.DayID, sc.UserID, e.Type, e.AmountKobo, e.ChargeKobo, e.FeeKobo,
 		e.ChargeMethod, e.ChargeCustom, e.Status, e.LinkKind, e.LinkID, e.AdjustmentReason,
-		e.CashDeltaKobo, e.FloatDeltaKobo, e.CustomerPhone, e.Reference, e.Note, e.CreatedAt, now, e.PosID)
+		e.CashDeltaKobo, e.FloatDeltaKobo, e.CustomerPhone, e.Reference, e.Note, e.CreatedAt, now, e.PosID, e.PaidWith)
 	return nil, err
 }
 
@@ -279,7 +279,7 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 			SELECT id, outlet_id, day_id, user_id, type, amount_kobo, charge_kobo, fee_kobo,
 				charge_method, charge_custom, status, link_kind, link_id, adjustment_reason,
 				cash_delta_kobo, float_delta_kobo, customer_phone, reference, note,
-				created_at, server_seq, received_at, pos_id
+				created_at, server_seq, received_at, pos_id, paid_with
 			FROM entries WHERE outlet_id = $1 AND server_seq > $2
 			ORDER BY server_seq LIMIT $3`, outletID, since, limit+1)
 		if err != nil {
@@ -290,7 +290,7 @@ func Pull(ctx context.Context, pool *pgxpool.Pool, outletID string, since int64,
 			err := r.Scan(&e.ID, &e.OutletID, &e.DayID, &e.UserID, &e.Type, &e.AmountKobo, &e.ChargeKobo, &e.FeeKobo,
 				&e.ChargeMethod, &e.ChargeCustom, &e.Status, &e.LinkKind, &e.LinkID, &e.AdjustmentReason,
 				&e.CashDeltaKobo, &e.FloatDeltaKobo, &e.CustomerPhone, &e.Reference, &e.Note,
-				&e.CreatedAt, &e.ServerSeq, &e.ReceivedAt, &e.PosID)
+				&e.CreatedAt, &e.ServerSeq, &e.ReceivedAt, &e.PosID, &e.PaidWith)
 			return e, err
 		})
 		if err != nil {

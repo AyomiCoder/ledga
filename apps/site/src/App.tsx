@@ -233,7 +233,7 @@ function Hero() {
           </p>
           <div className="btn-row hero-btns enter" style={delay(420)}>
             <a href={APP_URL} className="btn btn-lg btn-dark btn-arrow">
-              Start free for 7 days
+              Start free for 14 days
               <Arrow />
             </a>
             <a href="#how" className="btn btn-lg btn-light">See how it works</a>
@@ -466,7 +466,7 @@ function Pricing() {
         <Heading
           eyebrow="Pricing"
           title="1 coin a day. Only on days you work."
-          lead="Start with 7 days free. Then buy coins by bank transfer, at ₦50 a coin. A coin is only used on a day you write entries, and coins never expire."
+          lead="Start with 14 days free. Then buy coins by bank transfer, at ₦50 a coin. A coin is only used on a day you write entries, and coins never expire."
         />
         <div className="grid-3 plans">
           <div className="card lift plan" {...idx(0)}>
@@ -551,7 +551,7 @@ function Cta() {
               </span>
               .
             </h2>
-            <p className="cta-lead">Set up in two minutes with your phone number. Free for 7 days.</p>
+            <p className="cta-lead">Set up in two minutes with your phone number. Free for 14 days.</p>
           </div>
           <div className="btn-row">
             <a href={APP_URL} className="btn btn-lg btn-lemon btn-arrow">

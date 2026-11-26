@@ -23,7 +23,7 @@ interface WireEntry {
   link_kind: string | null; link_id: string | null; adjustment_reason: string | null;
   cash_delta_kobo: number | null; float_delta_kobo: number | null;
   customer_phone: string | null; reference: string | null; note: string | null; created_at: string;
-  pos_id: string | null;
+  pos_id: string | null; paid_with?: string | null;
 }
 interface WireRateCard {
   kind: string; default_charge_method: string; updated_at: string;
@@ -52,7 +52,7 @@ const dayFromWire = (w: WireDay): StoredDay => ({
 });
 const entryToWire = (e: Entry): WireEntry => ({
   id: e.id, day_id: e.dayId, type: e.type, amount_kobo: e.amount, charge_kobo: e.charge, fee_kobo: e.fee,
-  charge_method: e.chargeMethod, charge_custom: e.chargeCustom, status: e.status,
+  charge_method: e.chargeMethod, paid_with: e.paidWith ?? null, charge_custom: e.chargeCustom, status: e.status,
   link_kind: e.linkKind ?? null, link_id: e.linkId ?? null, adjustment_reason: e.adjustmentReason ?? null,
   cash_delta_kobo: e.cashDelta ?? null, float_delta_kobo: e.floatDelta ?? null,
   customer_phone: e.customerPhone ?? null, reference: e.reference ?? null, note: e.note ?? null, created_at: e.createdAt,
@@ -60,7 +60,7 @@ const entryToWire = (e: Entry): WireEntry => ({
 });
 const entryFromWire = (w: WireEntry): StoredEntry => ({
   id: w.id, dayId: w.day_id, type: w.type as Entry['type'], amount: w.amount_kobo, charge: w.charge_kobo, fee: w.fee_kobo,
-  chargeMethod: w.charge_method as Entry['chargeMethod'], chargeCustom: w.charge_custom, status: w.status as Entry['status'],
+  chargeMethod: w.charge_method as Entry['chargeMethod'], paidWith: (w.paid_with ?? null) as Entry['paidWith'], chargeCustom: w.charge_custom, status: w.status as Entry['status'],
   linkKind: w.link_kind as Entry['linkKind'], linkId: w.link_id, adjustmentReason: w.adjustment_reason as Entry['adjustmentReason'],
   cashDelta: w.cash_delta_kobo, floatDelta: w.float_delta_kobo,
   customerPhone: w.customer_phone, reference: w.reference, note: w.note, createdAt: w.created_at, synced: 1,

@@ -103,7 +103,7 @@ func GetOutlet(ctx context.Context, db *pgxpool.Pool, id string) (Outlet, error)
 	return o, err
 }
 
-// CreateBusiness creates the business (7-day trial), its single outlet, and
+// CreateBusiness creates the business (14-day trial), its single outlet, and
 // links the user to both. Fails with ErrAlreadyHasBusiness if the user has one.
 func CreateBusiness(ctx context.Context, db *pgxpool.Pool, userID string, n NewBusiness, now time.Time) (Business, Outlet, error) {
 	var (

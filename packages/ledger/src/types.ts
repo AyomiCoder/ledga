@@ -4,7 +4,7 @@ export type Kobo = number;
 export type EntryType =
   | 'withdrawal' // Customer collected cash
   | 'transfer' // Customer sent money
-  | 'deposit'
+  | 'deposit' // Old pages only: it was the same as 'transfer', so new entries use that
   | 'bill' // Bills and airtime
   | 'move_to_float' // Move money: cash to POS
   | 'move_to_cash' // Move money: POS to cash
@@ -45,6 +45,11 @@ export interface Entry {
   /** Provider fee on this entry, if known. Usually 0; fees are often settled with a 'pos_fees' adjustment. */
   fee: Kobo;
   chargeMethod: ChargeMethod | null;
+  /**
+   * Transfers only: how the customer gave you the money to send. 'cash' (in hand) or 'swipe' (transfer
+   * into your POS or their card). Missing on older entries, which means cash.
+   */
+  paidWith?: ChargeMethod | null;
   /** True when the agent changed the charge for this customer only. */
   chargeCustom: boolean;
   status: EntryStatus;

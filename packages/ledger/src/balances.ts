@@ -14,7 +14,16 @@ export function effectOf(e: Entry): Effect {
       return e.chargeMethod === 'swipe'
         ? { cash: -a, float: a + c - f, profit: c - f }
         : { cash: -a + c, float: a - f, profit: c - f };
-    case 'transfer':
+    case 'transfer': {
+      // You send A from the POS. The money and the charge each came as cash or into the POS.
+      const moneyInCash = e.paidWith !== 'swipe';
+      const chargeInCash = e.chargeMethod !== 'swipe';
+      return {
+        cash: (moneyInCash ? a : 0) + (chargeInCash ? c : 0),
+        float: -a + (moneyInCash ? 0 : a) + (chargeInCash ? 0 : c) - f,
+        profit: c - f,
+      };
+    }
     case 'deposit':
     case 'bill':
       return { cash: a + c, float: -a - f, profit: c - f };

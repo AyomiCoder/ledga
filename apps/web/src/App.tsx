@@ -16,7 +16,7 @@ import { AuthLayout, Setup } from './screens/Setup';
 import { StartDay, Today } from './screens/Today';
 import { Brand, ToastProvider } from './ui';
 
-const KINDS = new Set<Kind>(['withdrawal', 'transfer', 'deposit', 'bill', 'move', 'expense']);
+const KINDS = new Set<Kind>(['withdrawal', 'transfer', 'bill', 'move', 'expense']);
 
 /**
  * wouter's hash router keeps "?a=b" in the page's real query string, and a later navigation without one

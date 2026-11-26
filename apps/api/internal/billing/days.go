@@ -5,7 +5,7 @@ package billing
 import "time"
 
 const (
-	TrialLength   = 7 * 24 * time.Hour
+	TrialLength   = 14 * 24 * time.Hour
 	MaxGraceDays  = 2
 	KoboPerNaira  = 100
 	fallbackPrice = 50 * KoboPerNaira // ₦50 per day for non-bundle amounts

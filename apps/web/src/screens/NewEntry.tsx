@@ -21,8 +21,12 @@ import type { StoredDay } from '../db';
 import { AmountDisplay, buzz, Drawer, Icon, NumberPad, Segmented, Sheet, TopBar, TYPE_ICON, useAmount, useToast } from '../ui';
 
 /** What the agent picks; "move" becomes move_to_float or move_to_cash on the next screen. */
-export type Kind = 'withdrawal' | 'transfer' | 'deposit' | 'bill' | 'move' | 'expense';
-const KINDS: Kind[] = ['withdrawal', 'transfer', 'deposit', 'bill', 'move', 'expense'];
+// No "deposit": a customer adding money to send on is "Customer sent money", however they paid.
+export type Kind = 'withdrawal' | 'transfer' | 'bill' | 'move' | 'expense';
+const KINDS: Kind[] = ['withdrawal', 'transfer', 'bill', 'move', 'expense'];
+
+/** How a customer who sent money paid you: the money itself, and the charge. */
+type Pay = { paidWith: ChargeMethod; chargeMethod: ChargeMethod };
 const kindLabel = (k: Kind) => (k === 'move' ? t('Move money') : typeLabel(k));
 
 /** Where to go after saving: back to Today, or back into closing when adding a forgotten entry. */
@@ -84,23 +88,26 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
   const posId = fromUrl && posList.some((p) => p.id === fromUrl) ? fromUrl : picked ?? posList[0]?.id ?? null;
   const needsPick = usesPos && posList.length > 1 && !(fromUrl && posList.some((p) => p.id === fromUrl));
   const withPos = (id: string | null) => { const q = new URLSearchParams(search); if (id) q.set('pos', id); else q.delete('pos'); const str = q.toString(); return `/new/${kind}${str ? `?${str}` : ''}`; };
-  const takesCharge = type === 'withdrawal' || type === 'transfer' || type === 'deposit' || type === 'bill';
-  const canPend = type === 'withdrawal' || type === 'transfer' || type === 'deposit';
+  const takesCharge = type === 'withdrawal' || type === 'transfer' || type === 'bill';
+  const canPend = type === 'withdrawal' || type === 'transfer';
   const tableCharge = cards && takesCharge ? chargeForEntry(cards, type, amount.kobo) : 0;
   const charge = custom ? custom.charge : tableCharge;
   // A withdrawal's charge can be paid in cash or added to the card swipe/transfer; it changes where the money is.
   const asksMethod = type === 'withdrawal' && (charge ?? 0) > 0;
   const [askMethod, setAskMethod] = useState(false);
+  // Sent money: the customer may hand you cash, or transfer/swipe into your POS, for the money and for the charge.
+  const [askPay, setAskPay] = useState(false);
   const needsCharge = takesCharge && amount.kobo > 0 && charge === null;
   const canSave = amount.kobo > 0 && !needsCharge && (kind !== 'expense' || note.trim().length > 0);
 
-  async function save(chosen?: ChargeMethod) {
+  async function save(chosen?: ChargeMethod, pay?: Pay) {
     if (!canSave) return;
     const m = chosen ?? method;
     // Ask how the charge was paid right before saving, instead of guessing.
     if (asksMethod && !m) { setAskMethod(true); return; }
-    setAskMethod(false);
-    const chargeMethod: ChargeMethod = type === 'withdrawal' ? m ?? 'cash' : 'cash';
+    if (type === 'transfer' && !pay) { setAskPay(true); return; }
+    setAskMethod(false); setAskPay(false);
+    const chargeMethod: ChargeMethod = type === 'withdrawal' ? m ?? 'cash' : type === 'transfer' ? pay!.chargeMethod : 'cash';
     const id = await addEntry({
       dayId: day.id,
       type,
@@ -108,6 +115,7 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
       charge: takesCharge ? charge ?? 0 : 0,
       fee: 0,
       chargeMethod: takesCharge ? chargeMethod : null,
+      paidWith: type === 'transfer' ? pay!.paidWith : null,
       chargeCustom: !!custom,
       status: pending && canPend ? 'pending' : 'done',
       customerPhone: pending && phone.trim() ? phone.trim() : null,
@@ -233,9 +241,33 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
           </button>
         </div>
       </Drawer>
+
+      <Drawer open={askPay} onClose={() => setAskPay(false)}
+        title={charge ? t('How did the customer pay {amount} + {charge}?', { amount: formatNaira(amount.kobo), charge: formatNaira(charge) })
+          : t('How did the customer give you {amount}?', { amount: formatNaira(amount.kobo) })}>
+        <div className="method-pick">
+          {(charge ? PAY_CHOICES : PAY_CHOICES_NO_CHARGE).map((c) => (
+            <button key={c.label} type="button" className="method-btn" onClick={() => void save(undefined, c.pay)}>
+              <span className="tile lg tile-green"><Icon name={c.pay.paidWith === 'cash' ? 'cash' : 'card'} size={20} /></span>
+              <span className="txt"><b>{t(c.label)}</b><small>{t(c.hint)}</small></span>
+            </button>
+          ))}
+        </div>
+      </Drawer>
     </main>
   );
 }
+
+const PAY_CHOICES: Array<{ label: string; hint: string; pay: Pay }> = [
+  { label: 'All in cash', hint: 'The customer gave you the money and the charge in cash.', pay: { paidWith: 'cash', chargeMethod: 'cash' } },
+  { label: 'All by transfer or card', hint: 'The money and the charge came into your POS.', pay: { paidWith: 'swipe', chargeMethod: 'swipe' } },
+  { label: 'Money in cash, charge by transfer', hint: 'Cash for the money. The charge came into your POS.', pay: { paidWith: 'cash', chargeMethod: 'swipe' } },
+  { label: 'Money by transfer or card, charge in cash', hint: 'The money came into your POS. The charge was paid in cash.', pay: { paidWith: 'swipe', chargeMethod: 'cash' } },
+];
+const PAY_CHOICES_NO_CHARGE: Array<{ label: string; hint: string; pay: Pay }> = [
+  { label: 'Cash', hint: 'The customer gave you cash.', pay: { paidWith: 'cash', chargeMethod: 'cash' } },
+  { label: 'Transfer or card', hint: 'The money came into your POS.', pay: { paidWith: 'swipe', chargeMethod: 'cash' } },
+];
 
 function ChargeSheet(props: {
   amount: Kobo;

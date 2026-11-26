@@ -274,7 +274,7 @@ export function ChargeTable() {
   );
 }
 
-/** The charge table editor. Withdrawals and transfers/deposits are kept separately. */
+/** The charge table editor. Withdrawals and sent money are kept separately. */
 export function ChargeTableView(props: { initial: RateCard[]; back?: string; onBack?: () => void; onSave: (cards: RateCard[]) => void }) {
   const [cards, setCards] = useState<RateCard[]>(() => structuredClone(props.initial));
   const [kind, setKind] = useState<RateCardKind>('withdrawal');
@@ -294,7 +294,7 @@ export function ChargeTableView(props: { initial: RateCard[]; back?: string; onB
       <div className="intro" style={{ paddingTop: 16 }}><h1 className="title">{t('Edit charges')}</h1><p className="sub">{t('Above ₦100,000, you type the charge each time.')}</p></div>
       <div className="pad" style={{ paddingTop: 16, paddingBottom: 12 }}>
         <Segmented label={t('Transaction type')} value={kind} onChange={setKind}
-          options={[['withdrawal', t('Withdrawal')], ['transfer', t('Transfer & deposit')]]} />
+          options={[['withdrawal', t('Withdrawal')], ['transfer', t('Customer sent money')]]} />
       </div>
       <div className="pad grow">
         <div className="card" style={{ padding: '2px 14px' }}>

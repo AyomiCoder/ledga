@@ -51,6 +51,7 @@ type Entry struct {
 	ChargeKobo       int64     `json:"charge_kobo"`
 	FeeKobo          int64     `json:"fee_kobo"`
 	ChargeMethod     *string   `json:"charge_method"`
+	PaidWith         *string   `json:"paid_with"` // transfers: how the customer gave the money (cash | swipe)
 	ChargeCustom     bool      `json:"charge_custom"`
 	Status           string    `json:"status"`
 	LinkKind         *string   `json:"link_kind"`
@@ -229,7 +230,7 @@ func ValidateEntry(e *Entry) *Rejection {
 	if e.DayID, err = canonicalUUID(e.DayID); err != nil {
 		return reject(id, CodeInvalidEntry, "day_id must be a uuid")
 	}
-	for _, p := range []**string{&e.ChargeMethod, &e.LinkKind, &e.LinkID, &e.AdjustmentReason, &e.CustomerPhone, &e.Reference, &e.Note, &e.PosID} {
+	for _, p := range []**string{&e.ChargeMethod, &e.PaidWith, &e.LinkKind, &e.LinkID, &e.AdjustmentReason, &e.CustomerPhone, &e.Reference, &e.Note, &e.PosID} {
 		blankToNil(p)
 	}
 	switch {
@@ -243,6 +244,8 @@ func ValidateEntry(e *Entry) *Rejection {
 		return reject(id, CodeInvalidEntry, "amount_kobo, charge_kobo and fee_kobo must be >= 0")
 	case e.ChargeMethod != nil && !ChargeMethods[*e.ChargeMethod]:
 		return reject(id, CodeInvalidEntry, "charge_method must be cash or swipe")
+	case e.PaidWith != nil && !ChargeMethods[*e.PaidWith]:
+		return reject(id, CodeInvalidEntry, "paid_with must be cash or swipe")
 	case e.LinkKind != nil && !LinkKinds[*e.LinkKind]:
 		return reject(id, CodeInvalidEntry, "link_kind must be settles, reverses, voids or corrects")
 	case e.LinkKind != nil && e.LinkID == nil:

@@ -35,18 +35,18 @@ function useStats() {
 export function TrialEnded() {
   const stats = useStats();
   const billing = useBilling();
-  const firstWeek = !billing || Date.now() - Date.parse(billing.trialEndsAt) < 7 * 86_400_000;
+  const trialJustEnded = !billing || Date.now() - Date.parse(billing.trialEndsAt) < 7 * 86_400_000;
   return (
     <main className="screen">
       <div style={{ padding: '20px 20px 0' }}><Brand size={30} text={22} /></div>
       <div className="pad grow" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 }}>
         <div className="stack">
-          <h1 className="title-xl" style={{ lineHeight: 1.15 }}>{firstWeek ? t('Your free week is over') : t('Your coins have run out')}</h1>
+          <h1 className="title-xl" style={{ lineHeight: 1.15 }}>{trialJustEnded ? t('Your free trial is over') : t('Your coins have run out')}</h1>
           <p className="sub">{t('Buy coins to keep writing entries. Your book is safe: you can still see every page and close today.')}</p>
         </div>
         {stats && (
           <div className="card card-pad">
-            <div className="card-head">{firstWeek ? t('Your first week') : t('So far')}</div>
+            <div className="card-head">{trialJustEnded ? t('Your free trial') : t('So far')}</div>
             <div className="line"><span className="label ink">{t('Charges recorded')}</span><span className="value">{formatNaira(stats.charges)}</span></div>
             <div className="line"><span className="label ink">{t('Missing money found')}</span><span className="value">{formatNaira(stats.missing)}</span></div>
             <div className="line"><span className="label ink">{t('Days closed')}</span><span className="value">{stats.closed}</span></div>
