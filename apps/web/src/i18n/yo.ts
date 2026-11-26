@@ -388,4 +388,6 @@ export const yo: Dict = {
   'The customer gave you cash.': 'Oníbàárà fún ọ ní owó ọwọ́.',
   'Transfer or card': 'Transfer tàbí káàdì',
   'The money came into your POS.': 'Owó náà wọ inú POS rẹ.',
+  '{pos} only has {amount}. Your POS can\'t go below ₦0.': '{amount} péré ló wà lórí {pos}. POS rẹ kò lè lọ sílẹ̀ ₦0.',
+  'Not enough on {pos}: it has {amount}.': 'Kò tó lórí {pos}: {amount} ló wà níbẹ̀.',
 };

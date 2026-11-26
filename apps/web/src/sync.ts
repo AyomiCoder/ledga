@@ -130,6 +130,8 @@ async function pushAll(): Promise<void> {
       const latest = await getKV('business');
       if (latest && latest.name === business.name) await setKV('business', { ...latest, nameSynced: true });
     }
+    // Then bring in what other phones on this account wrote (a page started or closed, new entries).
+    await pullNew(session.token);
     const state = (await getKV('sync')) ?? { cursor: 0, lastSyncedAt: null };
     await setKV('sync', { ...state, lastSyncedAt: new Date().toISOString() });
     await refreshAccount();
@@ -194,11 +196,21 @@ async function pushOnce(token: string): Promise<boolean> {
   return entries.length === BATCH;
 }
 
-/* ---------- Pull (restore on a new phone) ---------- */
+/* ---------- Pull: restore on a new phone, and keep several phones on one account in step ---------- */
 
 /** Brings back everything the server has. Used when an agent signs in on a phone with no book. */
 export async function restoreAll(token: string): Promise<{ days: number }> {
-  let since = 0;
+  return pullFrom(token, 0);
+}
+
+/** What changed on the server since the last pull. */
+async function pullNew(token: string): Promise<void> {
+  const state = await getKV('sync');
+  await pullFrom(token, state?.cursor ?? 0);
+}
+
+async function pullFrom(token: string, start: number): Promise<{ days: number }> {
+  let since = start;
   let days = 0;
   for (let round = 0; round < 1000; round++) {
     const res = await api<PullResult>(`/v1/sync/pull?since=${since}`, { token });
@@ -207,14 +219,20 @@ export async function restoreAll(token: string): Promise<{ days: number }> {
       const newest = res.days.filter((d) => d.pos?.length).sort((x, y) => y.page_no - x.page_no)[0];
       const business = await getKV('business');
       if (newest?.pos && business) {
-        await setKV('business', {
-          ...business,
-          pos: newest.pos.map((p) => ({ id: p.id, provider: p.provider as NonNullable<typeof business.pos>[number]['provider'], name: p.name ?? undefined })),
-        });
+        const fromServer = newest.pos.map((p) => ({ id: p.id, provider: p.provider as NonNullable<typeof business.pos>[number]['provider'], name: p.name ?? undefined }));
+        // Keep a POS added on this phone that no page has used yet.
+        const onlyHere = (business.pos ?? []).filter((p) => !fromServer.some((q) => q.id === p.id));
+        await setKV('business', { ...business, pos: [...fromServer, ...onlyHere] });
       }
-      await db.days.bulkPut(res.days.map(dayFromWire));
-      await db.entries.bulkPut(res.entries.map(entryFromWire));
-      if (res.rate_cards.length) {
+      // A change on this phone that hasn't gone up yet wins over the server's copy; it is pushed next.
+      const localDays = await db.days.bulkGet(res.days.map((d) => d.id));
+      // (A refused one (2) takes the server's copy: e.g. the other phone closed that page first.)
+      await db.days.bulkPut(res.days.map(dayFromWire).filter((_, i) => !localDays[i] || localDays[i]!.synced !== 0));
+      // Entries never change once written, so only new ones are added.
+      const localEntries = await db.entries.bulkGet(res.entries.map((e) => e.id));
+      await db.entries.bulkPut(res.entries.map(entryFromWire).filter((_, i) => !localEntries[i]));
+      const localCards = await getKV('rateCards');
+      if (res.rate_cards.length && localCards?.synced !== 0) {
         const latest = res.rate_cards.reduce((a, b) => (a.updated_at > b.updated_at ? a : b)).updated_at;
         const kinds = new Map(res.rate_cards.map((c) => [c.kind, cardFromWire(c)]));
         await setKV('rateCards', { cards: [...kinds.values()], updatedAt: latest, synced: 1 });
@@ -224,14 +242,15 @@ export async function restoreAll(token: string): Promise<{ days: number }> {
     since = res.cursor;
     if (!res.more) break;
   }
-  await setKV('sync', { cursor: since, lastSyncedAt: new Date().toISOString() });
+  const state = await getKV('sync');
+  await setKV('sync', { cursor: since, lastSyncedAt: state?.lastSyncedAt ?? new Date().toISOString() });
   return { days };
 }
 
 /* ---------- Background loop ---------- */
 
 /**
- * Starts backing up: now, whenever the phone comes online, every minute, and a few seconds after
+ * Starts backing up and pulling: now, whenever the phone comes online or the app is opened again, every 20 seconds, and a few seconds after
  * each change (after the 5-second Undo window, so most undone entries never leave the phone).
  */
 export function startSync(): () => void {
@@ -240,13 +259,17 @@ export function startSync(): () => void {
   const sub = liveQuery(async () => (await db.entries.where('synced').equals(0).count()) + (await db.days.where('synced').equals(0).count()))
     .subscribe({ next: (n) => { if (n > 0) soon(); } });
   const onOnline = () => void syncNow();
+  // Coming back to the app (another phone may have written meanwhile).
+  const onVisible = () => { if (document.visibilityState === 'visible') void syncNow(); };
   window.addEventListener('online', onOnline);
-  const every = window.setInterval(() => void syncNow(), 60_000);
+  document.addEventListener('visibilitychange', onVisible);
+  const every = window.setInterval(() => void syncNow(), 20_000);
   void retryRefused().then(() => syncNow());
   void refreshAccount();
   return () => {
     sub.unsubscribe();
     window.removeEventListener('online', onOnline);
+    document.removeEventListener('visibilitychange', onVisible);
     window.clearInterval(every);
     window.clearTimeout(timer);
   };

@@ -388,4 +388,6 @@ export const pcm: Dict = {
   'The customer gave you cash.': 'Customer give you cash.',
   'Transfer or card': 'Transfer or card',
   'The money came into your POS.': 'The money enter your POS.',
+  '{pos} only has {amount}. Your POS can\'t go below ₦0.': '{pos} get only {amount}. Your POS no fit go below ₦0.',
+  'Not enough on {pos}: it has {amount}.': 'E no reach for {pos}: na {amount} dey there.',
 };

@@ -388,4 +388,6 @@ export const ha: Dict = {
   'The customer gave you cash.': 'Abokin ciniki ya ba ka tsabar kuɗi.',
   'Transfer or card': 'Transfer ko kati',
   'The money came into your POS.': 'Kuɗin ya shiga POS ɗinka.',
+  '{pos} only has {amount}. Your POS can\'t go below ₦0.': '{amount} kawai ke kan {pos}. POS ɗinka ba zai iya ƙasa da ₦0 ba.',
+  'Not enough on {pos}: it has {amount}.': 'Bai isa ba a {pos}: {amount} ne a ciki.',
 };

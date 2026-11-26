@@ -388,4 +388,6 @@ export const ig: Dict = {
   'The customer gave you cash.': 'Onye ahịa nyere gị ego aka.',
   'Transfer or card': 'Transfer ma ọ bụ kaadị',
   'The money came into your POS.': 'Ego ahụ batara n\'POS gị.',
+  '{pos} only has {amount}. Your POS can\'t go below ₦0.': 'Naanị {amount} dị na {pos}. POS gị enweghị ike ịgbada n\'okpuru ₦0.',
+  'Not enough on {pos}: it has {amount}.': 'O zughi na {pos}: ọ nwere {amount}.',
 };

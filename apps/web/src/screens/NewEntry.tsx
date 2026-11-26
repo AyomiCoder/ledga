@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   chargeForEntry,
+  effectOf,
   expectedFloats,
   formatNaira,
   naira,
@@ -98,7 +99,22 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
   // Sent money: the customer may hand you cash, or transfer/swipe into your POS, for the money and for the charge.
   const [askPay, setAskPay] = useState(false);
   const needsCharge = takesCharge && amount.kobo > 0 && charge === null;
-  const canSave = amount.kobo > 0 && !needsCharge && (kind !== 'expense' || note.trim().length > 0);
+
+  // A POS can't go below ₦0: you can't send out more than is on it. Pending entries move nothing yet.
+  const book = useBook(day.id);
+  const posBalance = usesPos && posId && book ? expectedFloats(day, book.entries)[posId] ?? 0 : null;
+  const posLabel = posList.find((p) => p.id === posId)?.label ?? 'POS';
+  const overdraws = (chargeMethod: ChargeMethod | null, paidWith: ChargeMethod | null) => {
+    if (posBalance === null || (pending && canPend) || amount.kobo === 0) return false;
+    const { float } = effectOf({
+      id: '', dayId: day.id, createdAt: '', type, amount: amount.kobo, charge: takesCharge ? charge ?? 0 : 0, fee: 0,
+      chargeMethod, paidWith, chargeCustom: false, status: 'done',
+    });
+    return posBalance + float < 0;
+  };
+  // Transfers depend on how the customer paid, so they are checked per choice in the drawer.
+  const tooMuch = type !== 'transfer' && overdraws(type === 'withdrawal' ? method ?? 'cash' : 'cash', null);
+  const canSave = amount.kobo > 0 && !needsCharge && !tooMuch && (kind !== 'expense' || note.trim().length > 0);
 
   async function save(chosen?: ChargeMethod, pay?: Pay) {
     if (!canSave) return;
@@ -106,6 +122,7 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
     // Ask how the charge was paid right before saving, instead of guessing.
     if (asksMethod && !m) { setAskMethod(true); return; }
     if (type === 'transfer' && !pay) { setAskPay(true); return; }
+    if (type === 'transfer' && overdraws(pay!.chargeMethod, pay!.paidWith)) return;
     setAskMethod(false); setAskPay(false);
     const chargeMethod: ChargeMethod = type === 'withdrawal' ? m ?? 'cash' : type === 'transfer' ? pay!.chargeMethod : 'cash';
     const id = await addEntry({
@@ -201,6 +218,9 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
         </div>
       )}
 
+      {tooMuch && posBalance !== null && (
+        <p className="error" role="alert">{t("{pos} only has {amount}. Your POS can't go below ₦0.", { pos: posLabel, amount: formatNaira(posBalance) })}</p>
+      )}
       <div className="grow" style={{ minHeight: 16 }} />
       <NumberPad onPress={amount.press} />
       <div className="actions" style={{ paddingTop: 14 }}>
@@ -246,12 +266,17 @@ export function EntryAmount({ kind, day }: { kind: Kind; day: StoredDay }) {
         title={charge ? t('How did the customer pay {amount} + {charge}?', { amount: formatNaira(amount.kobo), charge: formatNaira(charge) })
           : t('How did the customer give you {amount}?', { amount: formatNaira(amount.kobo) })}>
         <div className="method-pick">
-          {(charge ? PAY_CHOICES : PAY_CHOICES_NO_CHARGE).map((c) => (
-            <button key={c.label} type="button" className="method-btn" onClick={() => void save(undefined, c.pay)}>
-              <span className="tile lg tile-green"><Icon name={c.pay.paidWith === 'cash' ? 'cash' : 'card'} size={20} /></span>
-              <span className="txt"><b>{t(c.label)}</b><small>{t(c.hint)}</small></span>
-            </button>
-          ))}
+          {(charge ? PAY_CHOICES : PAY_CHOICES_NO_CHARGE).map((c) => {
+            const blocked = overdraws(c.pay.chargeMethod, c.pay.paidWith);
+            return (
+              <button key={c.label} type="button" className="method-btn" disabled={blocked} onClick={() => void save(undefined, c.pay)}>
+                <span className="tile lg tile-green"><Icon name={c.pay.paidWith === 'cash' ? 'cash' : 'card'} size={20} /></span>
+                <span className="txt"><b>{t(c.label)}</b>
+                  <small className={blocked ? 'c-red' : undefined}>{blocked && posBalance !== null
+                    ? t('Not enough on {pos}: it has {amount}.', { pos: posLabel, amount: formatNaira(posBalance) }) : t(c.hint)}</small></span>
+              </button>
+            );
+          })}
         </div>
       </Drawer>
     </main>
